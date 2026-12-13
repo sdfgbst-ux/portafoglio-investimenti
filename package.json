@@ -1,0 +1,28 @@
+{
+  "name": "portafoglio-investimenti",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Portafoglio investimenti multi-utente con login, admin, scenari e notizie. Deploy gratuito su Vercel Hobby + Supabase Free.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint"
+  },
+  "dependencies": {
+    "@supabase/ssr": "^0.5.2",
+    "@supabase/supabase-js": "^2.45.4",
+    "next": "^14.2.13",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.7.5",
+    "@types/react": "^18.3.9",
+    "@types/react-dom": "^18.3.0",
+    "typescript": "^5.6.2"
+  },
+  "engines": {
+    "node": ">=18.18"
+  }
+}
