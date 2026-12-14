@@ -23,6 +23,7 @@ create table if not exists public.profiles (
   display_name text,
   role app_role not null default 'user',
   is_active boolean not null default true,
+  benchmark text not null default '^STOXX50E',
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -55,6 +56,8 @@ create table if not exists public.holdings (
   price_as_of timestamptz,
   sector text,
   notes text,
+  target_allocation numeric(5,2)
+    check (target_allocation is null or (target_allocation >= 0 and target_allocation <= 100)),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -93,6 +96,31 @@ create table if not exists public.scenarios (
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   unique (holding_id, scenario)
+);
+
+-- ---------------------------------------------------------------------------
+-- Watchlist: titoli seguiti senza possederli.
+-- ---------------------------------------------------------------------------
+create table if not exists public.watchlist (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  ticker text not null,
+  name text,
+  added_at timestamptz not null default now(),
+  unique (user_id, ticker)
+);
+
+-- ---------------------------------------------------------------------------
+-- Avvisi giornalieri: generati dal refresh delle 07:25.
+-- ---------------------------------------------------------------------------
+create table if not exists public.alerts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  ticker text not null,
+  type text not null check (type in ('movimento', 'target', 'dividendo')),
+  message text not null,
+  is_read boolean not null default false,
+  created_at timestamptz not null default now()
 );
 
 -- ---------------------------------------------------------------------------
@@ -178,6 +206,35 @@ create table if not exists public.fx_rates (
 );
 
 -- ---------------------------------------------------------------------------
+-- Posizioni passate (già vendute/chiuse), salvate dallo storico dell'utente.
+-- Il rendimento realizzato è (sell_price - average_price) * quantity
+-- + dividends_received. La valuta è quella di quotazione.
+-- ---------------------------------------------------------------------------
+create table if not exists public.closed_holdings (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  ticker text not null,
+  name text not null,
+  quantity numeric(18,6) not null check (quantity >= 0),
+  average_price numeric(18,6) not null check (average_price >= 0),
+  sell_price numeric(18,6) not null check (sell_price >= 0),
+  currency text not null default 'EUR',
+  purchase_date date,
+  sell_date date,
+  dividends_received numeric(18,6) not null default 0 check (dividends_received >= 0),
+  notes text,
+  created_at timestamptz not null default now()
+);
+
+-- Permessi PostgREST: senza questi GRANT le policy RLS non bastano e gli
+-- insert dal browser danno "permission denied for table holdings".
+-- Eseguiti in Supabase il 14 dic 2026 durante il popolamento dell'account
+-- di prova; da qui in poi fanno parte dello schema.
+grant usage on schema public to authenticated, anon;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+grant select on all tables in schema public to anon;
+
+-- ---------------------------------------------------------------------------
 -- Indici utili
 -- ---------------------------------------------------------------------------
 create index if not exists idx_holdings_user on public.holdings (user_id);
@@ -187,24 +244,6 @@ create index if not exists idx_scenarios_holding on public.scenarios (holding_id
 create index if not exists idx_company_data_ticker on public.company_data (ticker);
 create index if not exists idx_news_ticker on public.news_items (ticker, published_at desc);
 create index if not exists idx_documents_user on public.documents (user_id);
-
--- ---------------------------------------------------------------------------
--- Watchlist personale: titoli da seguire senza possederli (aggiunta 2026-12-14).
--- ---------------------------------------------------------------------------
-create table if not exists public.watchlist (
-  id uuid primary key default gen_random_uuid(),
-  user_id uuid not null references public.profiles (id) on delete cascade,
-  ticker text not null,
-  name text,
-  added_at timestamptz default now(),
-  unique (user_id, ticker)
-);
-
-alter table public.watchlist enable row level security;
-
--- Le policy RLS della watchlist sono nella sezione RLS in fondo al file.
-
-create index if not exists idx_watchlist_user on public.watchlist (user_id);
 
 -- ---------------------------------------------------------------------------
 -- Funzione helper: l'utente corrente è admin?
@@ -249,6 +288,7 @@ create trigger on_auth_user_created
 -- lettura per tutti gli utenti autenticati, scrittura solo via service_role.
 -- ---------------------------------------------------------------------------
 alter table public.profiles enable row level security;
+alter table public.closed_holdings enable row level security;
 alter table public.holdings enable row level security;
 alter table public.dividends enable row level security;
 alter table public.scenarios enable row level security;
@@ -257,6 +297,7 @@ alter table public.snapshots enable row level security;
 alter table public.company_data enable row level security;
 alter table public.news_items enable row level security;
 alter table public.fx_rates enable row level security;
+alter table public.watchlist enable row level security;
 
 -- profiles: ognuno vede il proprio; l'admin vede tutti (sola lettura).
 create policy "profiles_select_own_or_admin" on public.profiles
@@ -274,6 +315,16 @@ create policy "holdings_update_own" on public.holdings
 create policy "holdings_delete_own" on public.holdings
   for delete using (user_id = auth.uid());
 
+-- closed_holdings: ognuno vede/modifica solo le proprie; l'admin vede tutti in lettura.
+create policy "closed_holdings_select_own_or_admin" on public.closed_holdings
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "closed_holdings_insert_own" on public.closed_holdings
+  for insert with check (user_id = auth.uid());
+create policy "closed_holdings_update_own" on public.closed_holdings
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "closed_holdings_delete_own" on public.closed_holdings
+  for delete using (user_id = auth.uid());
+
 -- dividends
 create policy "dividends_select_own_or_admin" on public.dividends
   for select using (user_id = auth.uid() or public.is_admin());
@@ -282,6 +333,27 @@ create policy "dividends_insert_own" on public.dividends
 create policy "dividends_update_own" on public.dividends
   for update using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy "dividends_delete_own" on public.dividends
+  for delete using (user_id = auth.uid());
+
+-- alerts
+alter table public.alerts enable row level security;
+create policy "alerts_select_own_or_admin" on public.alerts
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "alerts_insert_own" on public.alerts
+  for insert with check (user_id = auth.uid());
+create policy "alerts_update_own" on public.alerts
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "alerts_delete_own" on public.alerts
+  for delete using (user_id = auth.uid());
+
+-- watchlist
+create policy "watchlist_select_own_or_admin" on public.watchlist
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "watchlist_insert_own" on public.watchlist
+  for insert with check (user_id = auth.uid());
+create policy "watchlist_update_own" on public.watchlist
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "watchlist_delete_own" on public.watchlist
   for delete using (user_id = auth.uid());
 
 -- scenarios
@@ -316,15 +388,23 @@ create policy "news_select_auth" on public.news_items
 create policy "fx_select_auth" on public.fx_rates
   for select using (auth.role() = 'authenticated');
 
--- Policy company_data: scrittura per utenti autenticati (prima era in sola lettura).
-create policy "company_data_insert_auth" on public.company_data for insert with check (auth.role() = 'authenticated');
-create policy "company_data_update_auth" on public.company_data for update using (auth.role() = 'authenticated');
-create policy "company_data_delete_auth" on public.company_data for delete using (auth.role() = 'authenticated');
+-- ---------------------------------------------------------------------------
+-- Migrazione 14 dic 2026 (miglioramenti: dati compagnia da interfaccia).
+-- company_data era in sola lettura per gli utenti autenticati: il form
+-- "Dati compagnia" e l'upload del bilancio non potevano scriverci.
+-- ---------------------------------------------------------------------------
+create policy "company_data_insert_auth" on public.company_data
+  for insert with check (auth.role() = 'authenticated');
+create policy "company_data_update_auth" on public.company_data
+  for update using (auth.role() = 'authenticated');
+create policy "company_data_delete_auth" on public.company_data
+  for delete using (auth.role() = 'authenticated');
 
--- watchlist
-create policy watchlist_select_own_or_admin on public.watchlist for select using (user_id = auth.uid() or public.is_admin());
-create policy watchlist_insert_own on public.watchlist for insert with check (user_id = auth.uid());
-create policy watchlist_update_own on public.watchlist for update using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy watchlist_delete_own on public.watchlist for delete using (user_id = auth.uid());
-
-grant select, insert, update, delete on public.watchlist to authenticated, service_role;
+-- ---------------------------------------------------------------------------
+-- Migrazione 14 dic 2026 (verifica miglioramenti): il ruolo service_role
+-- aveva solo REFERENCES/TRIGGER/TRUNCATE sulle tabelle, quindi il client
+-- service_role dell'app non vedeva alcuna posizione e non poteva scrivere
+-- in fx_rates. Eseguiti live in SQL Editor il 14 dic 2026.
+-- ---------------------------------------------------------------------------
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
