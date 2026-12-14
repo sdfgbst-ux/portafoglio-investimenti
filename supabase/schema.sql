@@ -24,6 +24,9 @@ create table if not exists public.profiles (
   role app_role not null default 'user',
   is_active boolean not null default true,
   benchmark text not null default '^STOXX50E',
+  max_position_weight numeric(5,2) not null default 25,
+  max_sector_weight numeric(5,2) not null default 40,
+  min_yield numeric(5,2) not null default 2,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -117,9 +120,22 @@ create table if not exists public.alerts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id) on delete cascade,
   ticker text not null,
-  type text not null check (type in ('movimento', 'target', 'dividendo')),
+  type text not null check (type in ('movimento', 'target', 'dividendo', 'guardrail', 'watchlist')),
   message text not null,
   is_read boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+-- ---------------------------------------------------------------------------
+-- Obiettivi: valore del portafoglio o dividendo annuo da raggiungere entro
+-- una data. Il versamento mensile richiesto è calcolato dall'app.
+-- ---------------------------------------------------------------------------
+create table if not exists public.goals (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  type text not null check (type in ('valore', 'dividendo')),
+  target_value numeric not null check (target_value > 0),
+  target_date date,
   created_at timestamptz not null default now()
 );
 
@@ -344,6 +360,17 @@ create policy "alerts_insert_own" on public.alerts
 create policy "alerts_update_own" on public.alerts
   for update using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy "alerts_delete_own" on public.alerts
+  for delete using (user_id = auth.uid());
+
+-- goals
+alter table public.goals enable row level security;
+create policy "goals_select_own_or_admin" on public.goals
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "goals_insert_own" on public.goals
+  for insert with check (user_id = auth.uid());
+create policy "goals_update_own" on public.goals
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "goals_delete_own" on public.goals
   for delete using (user_id = auth.uid());
 
 -- watchlist
