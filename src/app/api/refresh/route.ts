@@ -18,22 +18,24 @@ async function authorized(req: Request) {
   return Boolean(data.user);
 }
 
-async function fetchYahoo(symbol: string) {
+async function fetchYahoo(symbol: string): Promise<{ result: any; status: number }> {
+  let lastStatus = 0;
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
     try {
       const res = await fetch('https://' + host + '/v8/finance/chart/' + symbol + '?range=5d&interval=1d', {
         headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36' },
         cache: 'no-store',
       });
+      lastStatus = res.status;
       if (!res.ok) continue;
       const json = await res.json();
       const result = json && json.chart && json.chart.result && json.chart.result[0];
-      if (result) return result;
+      if (result) return { result, status: res.status };
     } catch {
       // prova il fallback
     }
   }
-  return null;
+  return { result: null, status: lastStatus };
 }
 
 export async function GET(req: Request) {
@@ -50,8 +52,8 @@ export async function GET(req: Request) {
     holdings_checked++;
     try {
       const symbol = String(h.ticker).toLowerCase();
-      const result = await fetchYahoo(symbol);
-      if (!result) { errors.push(h.ticker + ': Yahoo Finance non raggiungibile'); continue; }
+      const { result, status } = await fetchYahoo(symbol);
+      if (!result) { errors.push(h.ticker + ': Yahoo Finance non raggiungibile (http ' + status + ')'); continue; }
       const meta = result.meta || {};
       const closes = (result.indicators && result.indicators.quote && result.indicators.quote[0] && result.indicators.quote[0].close) || [];
       const timestamps = result.timestamp || [];
@@ -72,7 +74,7 @@ export async function GET(req: Request) {
       const currencyOk = meta.currency === h.currency;
       const fresh = priceDate ? Date.now() - priceDate.getTime() <= 7 * 24 * 3600 * 1000 : false;
       if (!symbolOk || !currencyOk || !price || price <= 0 || !fresh) {
-        errors.push(h.ticker + ': prezzo non verificato (simbolo/valuta/data)');
+        errors.push(h.ticker + ': prezzo non verificato (simbolo=' + (result.symbol || '?') + ' valuta=' + (meta.currency || '?') + ' prezzo=' + price + ' data=' + (priceDate ? priceDate.toISOString() : 'null') + ')');
         continue;
       }
       const { error } = await admin.from('holdings').update({
