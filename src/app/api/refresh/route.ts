@@ -368,7 +368,7 @@ export async function GET(req: Request) {
     errors.push('guardrail: ' + String(e));
   }
   try {
-    const { data: watchRows } = await admin.from('watchlist').select('user_id, ticker');
+    const { data: watchRows } = await admin.from('watchlist').select('user_id, ticker, target_price');
     for (const w of watchRows || []) {
       watchlist_checked++;
       try {
@@ -386,7 +386,10 @@ export async function GET(req: Request) {
           break;
         }
         const low52 = meta.fiftyTwoWeekLow != null && Number(meta.fiftyTwoWeekLow) > 0 ? Number(meta.fiftyTwoWeekLow) : null;
-        if (last !== null && prev !== null && prev > 0 && Math.abs(last / prev - 1) >= 0.05) {
+        const target = (w as any).target_price != null ? Number((w as any).target_price) : null;
+        if (last !== null && target !== null && target > 0 && last <= target) {
+          watchlistQueue.push({ user_id: w.user_id, ticker: w.ticker, type: 'watchlist', message: `Watchlist ${w.ticker}: ha raggiunto il prezzo obiettivo d'acquisto di ${target.toFixed(2)} ${meta.currency || ''} (ora ${last.toFixed(2)})` });
+        } else if (last !== null && prev !== null && prev > 0 && Math.abs(last / prev - 1) >= 0.05) {
           watchlistQueue.push({ user_id: w.user_id, ticker: w.ticker, type: 'watchlist', message: `Watchlist ${w.ticker}: ${last / prev - 1 >= 0 ? '+' : ''}${((last / prev - 1) * 100).toFixed(1)}% oggi (da ${prev.toFixed(2)} a ${last.toFixed(2)} ${meta.currency || ''})` });
         } else if (last !== null && low52 !== null && last <= low52 * 1.05) {
           watchlistQueue.push({ user_id: w.user_id, ticker: w.ticker, type: 'watchlist', message: `Watchlist ${w.ticker}: vicino al minimo a 52 settimane (${last.toFixed(2)} ${meta.currency || ''}, minimo ${low52.toFixed(2)})` });
