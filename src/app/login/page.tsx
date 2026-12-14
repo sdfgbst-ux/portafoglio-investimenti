@@ -11,7 +11,7 @@ export default function LoginPage() {
   async function forgotPassword() { if (!email) { setMessage('Inserisci prima la tua email qui sopra, poi premi "Password dimenticata?".'); return; } const { error } = await getSupabase().auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/auth/callback?next=/reset-password` }); setMessage(error ? `Errore: ${error.message}` : 'Email di recupero inviata. Apri il link e imposta la nuova password.'); }
   async function signOut() { await getSupabase().auth.signOut(); setMessage('Sei uscito. Effettua di nuovo il login.'); }
   return (
-    <div>
+    <div className="auth-card">
       <h1>Accedi</h1>
       <form onSubmit={signIn}>
         <div><label>Email<br /><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label></div>
