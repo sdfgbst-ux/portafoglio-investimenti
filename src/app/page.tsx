@@ -98,6 +98,7 @@ export default async function Dashboard() {
     const divs = dividendsTotalByYear.get(year) ?? 0;
     yearlyReturn.push({ year, first: s.first, last: s.last, dividends: divs, ret: s.first > 0 ? (s.last - s.first + divs) / s.first : null });
   }
+  const holdingTickerById = new Map(holdingsList.map((h: any) => [h.id, h.ticker]));
   return (
     <main>
       <h1>Portafoglio investimenti</h1>
@@ -129,7 +130,22 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Scenari</h2>
-        {(scenarios ?? []).map((s: any) => (<div key={s.id}><p>{s.name}: {s.description ?? ''} probabilità su {s.probability_up ?? 0}% / giù {s.probability_down ?? 0}%</p></div>))}
+        {(scenarios ?? []).length === 0 ? <p>Nessuno scenario salvato ancora.</p> : (
+          <table>
+            <thead><tr><th>Titolo</th><th>Scenario</th><th>Target</th><th>Probabilità</th><th>Fonte</th></tr></thead>
+            <tbody>
+              {(scenarios ?? []).map((s: any) => (
+                <tr key={s.id}>
+                  <td>{holdingTickerById.get(s.holding_id) ?? ''}</td>
+                  <td>{s.scenario}</td>
+                  <td>{formatMoney(Number(s.target_price), s.target_currency)}</td>
+                  <td>{(Number(s.probability) * 100).toFixed(0) + ' %'}</td>
+                  <td>{s.source}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
         {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} currentPrice={h.current_price === null ? null : Number(h.current_price)} currency={h.currency} /></div>))}
       </section>
       <section>
@@ -170,11 +186,24 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Bilanci caricati</h2>
-        <table>
-          <thead><tr><th>File</th><th>Anno</th><th>Ticker</th><th>Caricato il</th></tr></thead>
-          <tbody>{(documents ?? []).map((b: any) => (<tr key={b.id}><td><a href={b.file_url} target="_blank" rel="noreferrer">{b.file_name}</a></td><td>{b.year}</td><td>{b.ticker}</td><td>{new Date(b.created_at).toLocaleDateString('it-IT')}</td></tr>))}</tbody>
-        </table>
-        <UploadBilancio />
+        {(documents ?? []).length === 0 ? <p>Nessun bilancio caricato ancora.</p> : (
+          <table>
+            <thead><tr><th>File</th><th>Ticker</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Caricato il</th></tr></thead>
+            <tbody>
+              {(documents ?? []).map((b: any) => (
+                <tr key={b.id}>
+                  <td>{b.file_name}</td>
+                  <td>{b.ticker}</td>
+                  <td>{b.extracted_fcf ?? 'n.d.'}</td>
+                  <td>{b.extracted_eps ?? 'n.d.'}</td>
+                  <td>{b.extracted_debt ?? 'n.d.'}</td>
+                  <td>{b.uploaded_at ? new Date(b.uploaded_at).toLocaleDateString('it-IT') : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><UploadBilancio holdingId={h.id} ticker={h.ticker} /></div>)}
         <p>Per caricare un bilancio vai alla pagina <Link href="/bilanci">Bilanci</Link>.</p>
       </section>
       <section>
