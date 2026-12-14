@@ -154,7 +154,7 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Scenari</h2>
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} /></div>))}
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} currentPrice={h.current_price} currency={h.currency} /></div>))}
         <table>
           <thead><tr><th>Ticker</th><th>Nome scenario</th><th>Prezzo scenario</th><th>EPS</th><th>Note</th></tr></thead>
           <tbody>{(scenarios ?? []).map((s: any) => (<tr key={s.id}><td>{holdingTickerById[s.holding_id] ?? '—'}</td><td>{s.scenario_name}</td><td>{s.price_scenario}</td><td>{s.eps}</td><td>{s.note}</td></tr>))}</tbody>
@@ -162,7 +162,7 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Dividendi</h2>
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><DividendForm holdingId={h.id} /></div>))}
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><DividendForm holdingId={h.id} ticker={h.ticker} /></div>))}
         <table>
           <thead><tr><th>Ticker</th><th>Importo</th><th>Valuta</th><th>Data pagamento</th><th>Fonte</th><th>Azioni</th></tr></thead>
           <tbody>{(dividends ?? []).map((d: any) => (<tr key={d.id}><td>{d.ticker}</td><td>{formatMoney(Number(d.amount), d.currency)}</td><td>{d.currency}</td><td>{d.payment_date}</td><td>{d.source}</td><td><DeleteButton table="dividends" id={d.id} label={`il dividendo ${d.ticker} del ${d.payment_date}`} /></td></tr>))}</tbody>
