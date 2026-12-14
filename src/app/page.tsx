@@ -14,7 +14,7 @@ import HoldingActions from '@/components/HoldingActions';
 import DeleteButton from '@/components/DeleteButton';
 import CompanyDataForm from '@/components/CompanyDataForm';
 import RefreshButton from '@/components/RefreshButton';
-import Chart from '@/components/Chart';
+import Chart from '@/components/Chart'; import AllocationChart from '@/components/AllocationChart'; import DividendsChart from '@/components/DividendsChart';
 
 export default async function Dashboard() {
   const supabase = await createClient();
@@ -126,7 +126,7 @@ export default async function Dashboard() {
   }
   const hasVerifiedPrice = rows.some((r) => r.value != null);
   const totalRet = hasVerifiedPrice && totalCost > 0 ? (totalValue + totalDivs - totalCost) / totalCost : null;
-  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) }));
+  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0 })).filter((item) => item.value > 0);
   return (
     <main className="container">
       <h1>Il mio portafoglio</h1>
@@ -152,7 +152,7 @@ export default async function Dashboard() {
       <section>
         <h2 className="section-title">Andamento</h2>
         {chartData.length > 0 ? <Chart data={chartData} /> : <p>Ancora nessuno snapshot: lo snapshot arriva ogni mattina alle 07:25 oppure con &quot;Aggiorna prezzi adesso&quot;.</p>}
-        <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90)</p>
+        <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90) · Storico ricostruito dai prezzi reali Yahoo Finance, con cambi reali BCE.</p>
       </section>
       <section>
         <h2 className="section-title">Posizioni</h2>
@@ -174,14 +174,13 @@ export default async function Dashboard() {
             </tbody>
           </table>
         )}
-        <details className="secondary">
-          <summary>Aggiungi posizione</summary>
+        {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}<details className="secondary"><summary>Aggiungi posizione</summary>
           <HoldingForm />
         </details>
       </section>
       <section>
         <h2 className="section-title">Dividendi per anno</h2>
-        <DividendExport dividends={dividendsList} />
+        <DividendsChart data={dividendsChartData} /><DividendExport dividends={dividendsList} />
         <table className="mbb">
           <thead><tr><th>Anno</th><th>Valuta</th><th className="num">Totale</th><th className="num">Pagamenti</th></tr></thead>
           <tbody>
