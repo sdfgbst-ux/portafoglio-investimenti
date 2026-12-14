@@ -3,7 +3,7 @@ type ChartPoint = { date: string; value: number };
 export default function Chart({ data, benchmark }: { data: ChartPoint[]; benchmark?: ChartPoint[] }) {
   if (!data || data.length === 0) return null;
   const W = 920;
-  const H = 240;
+  const H = 280;
   const padL = 72;
   const padR = 72;
   const padT = 24;
