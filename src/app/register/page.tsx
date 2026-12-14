@@ -14,7 +14,7 @@ export default function RegisterPage() {
     setMessage(error ? `Errore: ${error.message}` : 'Account creato. Controlla la tua email per confermare, poi accedi. Se la conferma email è disattivata in Supabase, puoi accedere subito.');
   }
   return (
-    <div>
+    <div className="auth-card">
       <h1>Crea un account</h1>
       <form onSubmit={signUp}>
         <div><label>Email<br /><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label></div>
