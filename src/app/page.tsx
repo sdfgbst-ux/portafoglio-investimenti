@@ -18,8 +18,16 @@ import WatchlistForm from '@/components/WatchlistForm';
 import Chart from '@/components/Chart';
 import { fetchFundamentals } from '@/lib/fundamentals';
 import AllocationChart from '@/components/AllocationChart'; import DividendsChart from '@/components/DividendsChart';
+import { computeTeamPrice } from '@/lib/team-pricing';
+import { BENCHMARKS, DEFAULT_BENCHMARK, benchmarkName } from '@/lib/benchmarks';
+import BenchmarkForm from '@/components/BenchmarkForm';
+import ThesisForm from '@/components/ThesisForm';
+import ExportButton from '@/components/ExportButton';
+import MarkAlertsRead from '@/components/MarkAlertsRead';
 
-export default async function Dashboard() {
+export default async function Dashboard({ searchParams }: { searchParams?: { add?: string; name?: string } }) {
+  const addTicker = (searchParams?.add ?? '').trim().toUpperCase();
+  const addName = (searchParams?.name ?? '').trim();
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
@@ -31,6 +39,8 @@ export default async function Dashboard() {
     profile = reread.data;
   }
   const isAdmin = profile?.role === 'admin';
+  const benchmarkSymbol = (profile as any)?.benchmark && BENCHMARKS[(profile as any).benchmark] ? (profile as any).benchmark : DEFAULT_BENCHMARK;
+  const benchmarkLabel = benchmarkName(benchmarkSymbol);
   const { data: holdings } = await supabase.from('holdings').select('*').eq('user_id', user.id).order('ticker');
   const { data: dividends } = await supabase.from('dividends').select('*').eq('user_id', user.id).order('payment_date', { ascending: false });
   const { data: scenarios } = await supabase.from('scenarios').select('*').eq('user_id', user.id);
@@ -45,7 +55,7 @@ export default async function Dashboard() {
   const documentsList = documents ?? [];
   const closedList = closedHoldings ?? [];
   const tickers = [...new Set(holdingsList.map((h) => h.ticker))];
-  const { data: companyData } = await supabase.from('company_data').select('*').in('ticker', tickers); // Correzione: company_data non ha la colonna user_id, e' un dato di mercato condiviso come news_items, quindi niente filtro per utente
+  const { data: companyData } = await supabase.from('company_data').select('*').in('ticker', tickers);
   const companyDataList = companyData ?? [];
   const { data: newsItems } = await supabase.from('news_items').select('*').in('ticker', tickers).order('published_at', { ascending: false });
   const newsList = newsItems ?? [];
@@ -129,24 +139,64 @@ export default async function Dashboard() {
   }
   const hasVerifiedPrice = rows.some((r) => r.value != null);
   const totalRet = hasVerifiedPrice && totalCost > 0 ? (totalValue + totalDivs - totalCost) / totalCost : null;
-  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; try { const benchRes = await fetch('https://query1.finance.yahoo.com/v8/finance/chart/%5ESTOXX50E?range=3mo&interval=1d', { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0 })).filter((item) => item.value > 0);
-// Watchlist personale.
-const { data: watchlistRows } = await supabase.from('watchlist').select('*').eq('user_id', user.id).order('ticker');
-const watchlistList = watchlistRows ?? [];
-// Fondamentali chiave da Yahoo Finance (live a ogni apertura).
-const fundamentalsList = await Promise.all(holdingsList.map(async (holding) => ({ holding, f: await fetchFundamentals(holding.ticker), cd: companyDataList.find((c) => c.ticker === holding.ticker) })));
-const valueEurByHoldingId = new Map(rows.map((r) => [r.id, r.value != null ? (toEur(r.value, r.current_price_currency ?? r.currency) ?? 0) : 0]));
-const weightedYieldNum = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendYield != null ? x.f.dividendYield * (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
-const weightedYieldDen = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendYield != null ? (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
-const weightedYield = weightedYieldDen > 0 ? weightedYieldNum / weightedYieldDen : null;
-const ttmDivEur = fundamentalsList.reduce((acc, x) => acc + (x.f ? (toEur(x.f.ttmDividend * Number(x.holding.quantity ?? 0), x.f.currency || x.holding.currency) ?? 0) : 0), 0);
-const watchlistFundamentals = await Promise.all(watchlistList.map(async (w) => ({ w, f: await fetchFundamentals(w.ticker) })));
-const histStart = chartData.length > 0 ? chartData[0] : null;
-const histLast = chartData.length > 0 ? chartData[chartData.length - 1] : null;
-const histMinPoint = chartData.length > 0 ? chartData.reduce((a, b) => (b.value < a.value ? b : a)) : null;
-const histMaxPoint = chartData.length > 0 ? chartData.reduce((a, b) => (b.value > a.value ? b : a)) : null;
-const histMin = histMinPoint?.value ?? null;
-const histMax = histMaxPoint?.value ?? null;
+  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; try { const benchRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(benchmarkSymbol)}?range=3mo&interval=1d`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0, target: (r as any).target_allocation ?? null })).filter((item) => item.value > 0);
+  const { data: watchlistRows } = await supabase.from('watchlist').select('*').eq('user_id', user.id).order('ticker');
+  const watchlistList = watchlistRows ?? [];
+  const { data: alertRows } = await supabase.from('alerts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(10);
+  const alertsList = alertRows ?? [];
+  const unreadAlerts = alertsList.filter((a) => !a.is_read).length;
+  const fundamentalsList = await Promise.all(holdingsList.map(async (holding) => ({ holding, f: await fetchFundamentals(holding.ticker), cd: companyDataList.find((c) => c.ticker === holding.ticker) })));
+  const valueEurByHoldingId = new Map(rows.map((r) => [r.id, r.value != null ? (toEur(r.value, r.current_price_currency ?? r.currency) ?? 0) : 0]));
+  const weightedYieldNum = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendYield != null ? x.f.dividendYield * (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
+  const weightedYieldDen = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendYield != null ? (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
+  const weightedYield = weightedYieldDen > 0 ? weightedYieldNum / weightedYieldDen : null;
+  const ttmDivEur = fundamentalsList.reduce((acc, x) => acc + (x.f ? (toEur(x.f.ttmDividend * Number(x.holding.quantity ?? 0), x.f.currency || x.holding.currency) ?? 0) : 0), 0);
+  const watchlistFundamentals = await Promise.all(watchlistList.map(async (w) => ({ w, f: await fetchFundamentals(w.ticker) })));
+  const histStart = chartData.length > 0 ? chartData[0] : null;
+  const histLast = chartData.length > 0 ? chartData[chartData.length - 1] : null;
+  const histMinPoint = chartData.length > 0 ? chartData.reduce((a, b) => (b.value < a.value ? b : a)) : null;
+  const histMaxPoint = chartData.length > 0 ? chartData.reduce((a, b) => (b.value > a.value ? b : a)) : null;
+  const histMin = histMinPoint?.value ?? null;
+  const histMax = histMaxPoint?.value ?? null;
+  const teamPricingList = fundamentalsList.map((x) => {
+    const baseScenario = scenariosList.find((s) => s.holding_id === x.holding.id && s.scenario === 'base');
+    return {
+      holding: x.holding,
+      tp: computeTeamPrice({
+        price: x.f?.price ?? null,
+        ttmDividend: x.f?.ttmDividend ?? null,
+        dividendEvents: x.f?.dividendEvents ?? [],
+        consensusTarget: x.cd?.consensus_target != null ? Number(x.cd.consensus_target) : null,
+        scenarioBase: baseScenario?.target_price != null ? Number(baseScenario.target_price) : null,
+        low52: x.f?.low52 ?? null,
+        high52: x.f?.high52 ?? null,
+      }),
+    };
+  });
+  const dividendCalendar = fundamentalsList.flatMap((x) => {
+    const events = (x.f?.dividendEvents ?? []).filter((e) => e.date >= new Date(Date.now() - 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+    if (events.length === 0) return [];
+    const quarterly = events.length >= 3;
+    return events.map((e) => {
+      const d = new Date(e.date + 'T00:00:00Z');
+      d.setUTCMonth(d.getUTCMonth() + (quarterly ? 3 : 12));
+      const iso = d.toISOString().slice(0, 10);
+      return { ticker: x.holding.ticker, currency: x.f?.currency || x.holding.currency, date: iso, amount: e.amount * Number(x.holding.quantity ?? 0), quantity: Number(x.holding.quantity ?? 0) };
+    }).filter((e) => e.date > new Date().toISOString().slice(0, 10) && e.date <= new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10));
+  }).sort((a, b) => a.date.localeCompare(b.date));
+  const totalAlloc = allocationItems.reduce((s, i) => s + i.value, 0);
+  const rebalanceNotes = allocationItems.filter((i) => i.target != null && totalAlloc > 0).map((i) => {
+    const actual = (i.value / totalAlloc) * 100;
+    const diff = actual - Number(i.target);
+    return { label: i.label, actual, target: Number(i.target), diff };
+  }).filter((n) => Math.abs(n.diff) > 5);
+  const exportSections = [
+    { title: 'Posizioni', headers: ['Titolo', 'Nome', 'Quantita', 'Prezzo medio', 'Valuta', 'Prezzo attuale', 'Valore', 'Rendimento %'], rows: rows.map((r) => [r.ticker, r.name ?? '', r.quantity, r.average_price, r.currency, r.current_price ?? '', r.value ?? '', r.ret != null ? (r.ret * 100).toFixed(2) : '']) },
+    { title: 'Scenari', headers: ['Titolo', 'Scenario', 'Prezzo target', 'Probabilita %', 'Fonte'], rows: scenariosList.map((s) => [holdingsList.find((h) => h.id === s.holding_id)?.ticker ?? '', s.scenario ?? '', s.target_price ?? '', s.probability != null ? (Number(s.probability) * 100).toFixed(0) : '', s.source ?? '']) },
+    { title: 'Dividendi', headers: ['Titolo', 'Importo', 'Valuta', 'Data pagamento'], rows: dividendsList.map((d) => [holdingsList.find((h) => h.id === d.holding_id)?.ticker ?? '', d.amount ?? '', d.currency ?? '', d.payment_date ?? '']) },
+    { title: 'Rendimento per anno', headers: ['Anno', 'Valore inizio EUR', 'Valore fine EUR', 'Dividendi EUR', 'Rendimento %'], rows: yearlyReturn.map((y) => [y.year, y.startValue, y.endValue, y.dividends, y.ret != null ? (y.ret * 100).toFixed(2) : '']) },
+    { title: 'Watchlist', headers: ['Titolo', 'Nome', 'Prezzo', 'Rendimento dividendo %'], rows: watchlistFundamentals.map((x) => [x.w.ticker, x.w.name ?? x.f?.name ?? '', x.f?.price ?? '', x.f?.dividendYield != null ? (x.f.dividendYield * 100).toFixed(2) : '']) },
+  ];
   return (
     <main className="container">
       <h1>Il mio portafoglio</h1>
@@ -167,11 +217,31 @@ const histMax = histMaxPoint?.value ?? null;
         <div className="kpi"><div className="label">Dividendi incassati</div><div className="value">{formatMoney(totalDivs, 'EUR')}</div></div>
       </div>
       {totalsPartial && <p className="small">Alcuni totali sono parziali: manca un cambio per una valuta.</p>}
-      <RefreshButton />
+      <RefreshButton />{' '}
+      <Link href="/report">Report PDF</Link>{' '}
+      <ExportButton filename="portafoglio.csv" sections={exportSections} />{' '}
+      <BenchmarkForm current={benchmarkSymbol} />
       <p className="small">Prezzi: Yahoo Finance. Cambi: Frankfurter (BCE). Notizie: Google News RSS.</p>
       <section>
+        <h2 className="section-title">Avvisi{unreadAlerts > 0 ? ` (${unreadAlerts} nuovi)` : ''}</h2>
+        {alertsList.length === 0 ? (
+          <p className="small">Nessun avviso. Il controllo delle 07:25 segnala qui un titolo che si muove oltre il 5% in un giorno, un target raggiunto o un dividendo atteso entro 7 giorni.</p>
+        ) : (
+          <>
+            <ul>
+              {alertsList.map((a) => (
+                <li key={a.id} style={a.is_read ? {} : { fontWeight: 700 }}>
+                  {new Date(a.created_at).toLocaleDateString('it-IT')} — {a.message}
+                </li>
+              ))}
+            </ul>
+            {unreadAlerts > 0 && <MarkAlertsRead />}
+          </>
+        )}
+      </section>
+      <section>
         <h2 className="section-title">Andamento — storico</h2>
-        {chartData.length > 0 ? <Chart data={chartData} benchmark={benchmarkData} /> : <p>Ancora nessuno storico: lo storico compare quando il portafoglio ha almeno una posizione con prezzo verificato.</p>}
+        {chartData.length > 0 ? <Chart data={chartData} benchmark={benchmarkData} benchmarkName={benchmarkLabel} /> : <p>Ancora nessuno storico: lo storico compare quando il portafoglio ha almeno una posizione con prezzo verificato.</p>}
       {chartData.length > 0 && (
         <div className="kpi-grid">
           <div className="kpi"><div className="label">90 giorni fa</div><div className="value">{histStart ? formatMoney(histStart.value, 'EUR') : 'n.d.'}</div><div className="small">{histStart?.date ?? ''}</div></div>
@@ -180,7 +250,7 @@ const histMax = histMaxPoint?.value ?? null;
           <div className="kpi"><div className="label">Oggi</div><div className="value">{histLast ? formatMoney(histLast.value, 'EUR') : 'n.d.'}</div><div className="small">{histLast?.date ?? ''}</div></div>
         </div>
       )}
-        <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90) · Storico ricostruito dai prezzi reali Yahoo Finance, con cambi reali BCE.</p>{portRet90 != null && benchRet != null && (<p className="benchmark-note">Negli ultimi 90 giorni: portafoglio <strong>{portRet90 >= 0 ? '+' : ''}{formatPct(portRet90)}</strong> · Euro Stoxx 50 <strong>{benchRet >= 0 ? '+' : ''}{formatPct(benchRet)}</strong> · Differenza <strong>{portRet90 - benchRet >= 0 ? '+' : ''}{formatPct(portRet90 - benchRet)}</strong></p>)}
+        <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90) · Storico ricostruito dai prezzi reali Yahoo Finance, con cambi reali BCE.</p>{portRet90 != null && benchRet != null && (<p className="benchmark-note">Negli ultimi 90 giorni: portafoglio <strong>{portRet90 >= 0 ? '+' : ''}{formatPct(portRet90)}</strong> · {benchmarkLabel} <strong>{benchRet >= 0 ? '+' : ''}{formatPct(benchRet)}</strong> · Differenza <strong>{portRet90 - benchRet >= 0 ? '+' : ''}{formatPct(portRet90 - benchRet)}</strong></p>)}
       </section>
       <section>
         <h2 className="section-title">Fondamentali del portafoglio</h2>
@@ -192,7 +262,7 @@ const histMax = histMaxPoint?.value ?? null;
               <div className="kpi"><div className="label">Rendimento dividendi</div><div className="value">{weightedYield != null ? formatPct(weightedYield) : 'n.d.'}</div></div>
               <div className="kpi"><div className="label">Dividendi 12 mesi</div><div className="value">{formatMoney(ttmDivEur, 'EUR')}</div></div>
               <div className="kpi"><div className="label">Rendimento 90 giorni</div><div className="value">{portRet90 != null ? formatPct(portRet90) : 'n.d.'}</div></div>
-              <div className="kpi"><div className="label">Euro Stoxx 50 (90 gg)</div><div className="value">{benchRet != null ? formatPct(benchRet) : 'n.d.'}</div></div>
+              <div className="kpi"><div className="label">{benchmarkLabel} (90 gg)</div><div className="value">{benchRet != null ? formatPct(benchRet) : 'n.d.'}</div></div>
             </div>
             <table className="mbb">
               <thead><tr><th>Titolo</th><th>Prezzo</th><th>1 mese</th><th>3 mesi</th><th>Min 52s</th><th>Max 52s</th><th>Div. 12m</th><th>Rendimento</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Target consenso</th></tr></thead>
@@ -220,6 +290,33 @@ const histMax = histMaxPoint?.value ?? null;
         )}
       </section>
       <section>
+        <h2 className="section-title">Prezzo obiettivo del team</h2>
+        {teamPricingList.length === 0 ? (
+          <p className="small">Il prezzo obiettivo del team appare con la prima posizione.</p>
+        ) : (
+          <>
+            <table className="mbb">
+              <thead><tr><th>Titolo</th><th className="num">Prezzo</th><th className="num">Consenso</th><th className="num">Base scenari</th><th className="num">DDM</th><th className="num">Obiettivo team</th><th className="num">Upside</th><th>Giudizio</th></tr></thead>
+              <tbody>
+                {teamPricingList.map((x) => (
+                  <tr key={x.holding.id}>
+                    <td><strong>{x.holding.ticker}</strong></td>
+                    <td className="num">{x.tp.composite != null || x.holding.current_price != null ? formatMoney(Number(x.holding.current_price ?? 0), x.holding.currency) : 'n.d.'}</td>
+                    <td className="num">{x.tp.consensus != null ? formatMoney(x.tp.consensus, x.holding.currency) : 'n.d.'}</td>
+                    <td className="num">{x.tp.scenarioBase != null ? formatMoney(x.tp.scenarioBase, x.holding.currency) : 'n.d.'}</td>
+                    <td className="num">{x.tp.ddm != null ? formatMoney(x.tp.ddm, x.holding.currency) : 'n.d.'}</td>
+                    <td className="num"><strong>{x.tp.composite != null ? formatMoney(x.tp.composite, x.holding.currency) : 'n.d.'}</strong></td>
+                    <td className={x.tp.upside != null && x.tp.upside >= 0 ? 'num pos' : 'num neg'}>{x.tp.upside != null ? formatPct(x.tp.upside) : 'n.d.'}</td>
+                    <td>{x.tp.verdict}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="small">Metodo del team — media ponderata delle voci disponibili: Consenso 50%, Base scenari del team 35%, Fondamentale DDM a due stadi 15%. Il DDM usa i dividendi reali degli ultimi 4 anni (crescita CAGR limitata 0–6%, 10 anni di crescita esplicita, poi 3% terminale, tasso richiesto 8%) e resta dentro il range reale a 52 settimane. Voci usate: {teamPricingList.map((x) => `${x.holding.ticker}: ${x.tp.votesUsed.join(', ') || 'nessuna'}`).join(' · ')}. Non è consulenza finanziaria.</p>
+          </>
+        )}
+      </section>
+      <section>
         <h2 className="section-title">Posizioni</h2>
         {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : (
           <table className="mbb">
@@ -239,10 +336,20 @@ const histMax = histMaxPoint?.value ?? null;
             </tbody>
           </table>
         )}
-        {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}<details className="secondary"><summary>Aggiungi posizione</summary>
-          <HoldingForm />
+        {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}
+        {rebalanceNotes.length > 0 && (
+          <p className="small"><strong>Ribilanciamento:</strong> {rebalanceNotes.map((n) => `${n.label} è al ${n.actual.toFixed(1)}% contro un obiettivo del ${n.target.toFixed(0)}% (${n.diff >= 0 ? '+' : ''}${n.diff.toFixed(1)} punti)`).join('; ')}.</p>
+        )}
+        <details className="secondary" open={addTicker !== ''}><summary>Aggiungi posizione</summary>
+          <HoldingForm initialTicker={addTicker} initialName={addName} />
         </details>
       </section>
+      <details className="secondary">
+        <summary>Note di tesi</summary>
+        {holdingsList.length === 0 ? <p className="small">Nessuna posizione: la tesi del team si scrive per ogni titolo posseduto.</p> : holdingsList.map((h) => (
+          <ThesisForm key={h.id} holdingId={h.id} ticker={h.ticker} initial={(h as any).notes ?? null} />
+        ))}
+      </details>
       <section>
         <h2 className="section-title">Watchlist — titoli da seguire</h2>
         {watchlistFundamentals.length === 0 ? (
@@ -261,7 +368,7 @@ const histMax = histMaxPoint?.value ?? null;
                   <td>{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
                   <td>{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
                   <td>{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
-                  <td><DeleteButton table="watchlist" id={x.w.id} label={x.w.ticker} /></td>
+                  <td><Link href={`/?add=${x.w.ticker}&name=${encodeURIComponent(x.w.name ?? x.f?.name ?? '')}`}>Aggiungi al portafoglio</Link>{' '}<DeleteButton table="watchlist" id={x.w.id} label={x.w.ticker} /></td>
                 </tr>
               ))}
             </tbody>
@@ -272,6 +379,24 @@ const histMax = histMaxPoint?.value ?? null;
           <WatchlistForm />
         </details>
         <p className="small">Dati live da Yahoo Finance a ogni apertura. La watchlist è personale: solo tu vedi i tuoi titoli.</p>
+      </section>
+      <section>
+        <h2 className="section-title">Calendario dividendi</h2>
+        {dividendCalendar.length === 0 ? (
+          <p className="small">Nessun dividendo atteso nei prossimi 12 mesi dai dati disponibili. Le date sono stimate dalle date reali di pagamento dell'anno scorso (stesso giorno +1 anno, +3 mesi per i pagatori trimestrali) e gli importi sono quelli dell'ultimo pagamento per le quantità possedute.</p>
+        ) : (
+          <>
+            <table className="mbb">
+              <thead><tr><th>Data stimata</th><th>Titolo</th><th className="num">Importo atteso</th><th>Valuta</th></tr></thead>
+              <tbody>
+                {dividendCalendar.map((e, i) => (
+                  <tr key={`${e.ticker}-${e.date}-${i}`}><td>{new Date(e.date).toLocaleDateString('it-IT')}</td><td><strong>{e.ticker}</strong></td><td className="num">{formatMoney(e.amount, e.currency)}</td><td>{e.currency}</td></tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="small">Date e importi stimati dalle date reali di pagamento dell'anno scorso; l'importo netto accreditato può differire per la ritenuta alla fonte.</p>
+          </>
+        )}
       </section>
       <section>
         <h2 className="section-title">Dividendi per anno</h2>
@@ -441,7 +566,7 @@ const histMax = histMaxPoint?.value ?? null;
           );
         })}
       </details>
-            <p className="small">Automatico ogni mattina alle 07:25: prezzi (Yahoo Finance), cambi (Frankfurter/BCE), notizie finanziarie (Google News), dividendi rilevati, scenari da range 52 settimane e snapshot giornalieri. Restano manuali: le posizioni, i bilanci caricati e i dati compagnia (FCF, EPS, debito, target consenso) non disponibili gratis online. Nessun servizio a pagamento.</p>
+      <p className="small">Automatico ogni mattina alle 07:25: prezzi (Yahoo Finance), cambi (Frankfurter/BCE), notizie finanziarie (Google News), dividendi rilevati, scenari da range 52 settimane, snapshot giornalieri e avvisi (movimento oltre il 5%, target raggiunto, dividendo atteso). Restano manuali: le posizioni, i bilanci caricati e i dati compagnia (FCF, EPS, debito, target consenso) non disponibili gratis online. Nessun servizio a pagamento.</p>
     </main>
   );
 }
