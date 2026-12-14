@@ -109,6 +109,7 @@ create table if not exists public.watchlist (
   user_id uuid not null references public.profiles (id) on delete cascade,
   ticker text not null,
   name text,
+  target_price numeric(18,6),
   added_at timestamptz not null default now(),
   unique (user_id, ticker)
 );
