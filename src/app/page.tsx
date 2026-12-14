@@ -90,10 +90,14 @@ export default async function Dashboard() {
     if (!entry) snapshotByYear.set(year, { first: value, last: value });
     else entry.last = value;
   }
-  const yearlyReturn = [...snapshotByYear.entries()].sort((a, b) => b[0].localeCompare(a[0])).map(([year, s]) => {
+  const yearlyReturn: { year: string; first: number; last: number; dividends: number; ret: number | null }[] = [];
+  const snapshotYears = [...snapshotByYear.entries()].sort((a, b) => b[0].localeCompare(a[0]));
+  for (const entry of snapshotYears) {
+    const year = entry[0];
+    const s = entry[1];
     const divs = dividendsTotalByYear.get(year) ?? 0;
-    return { year, first: s.first, last: s.last, dividends: divs, ret: s.first > 0 ? (s.last - s.first + divs) / s.first : null };
-  });
+    yearlyReturn.push({ year, first: s.first, last: s.last, dividends: divs, ret: s.first > 0 ? (s.last - s.first + divs) / s.first : null });
+  }
   return (
     <main>
       <h1>Portafoglio investimenti</h1>
