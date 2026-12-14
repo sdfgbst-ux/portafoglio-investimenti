@@ -169,3 +169,12 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
     font-size: 14px;
   }
 }
+
+/* Report PDF: in stampa si nascondono header e pulsanti, si aprono le sezioni. */
+@media print {
+  .site-header, .no-print { display: none !important; }
+  .container { max-width: 100%; padding: 0; }
+  details { display: block; }
+  details > summary { display: none; }
+  body { background: #fff; }
+}
