@@ -124,7 +124,7 @@ export default async function Dashboard() {
       <section>
         <h2>Scenari</h2>
         {(scenarios ?? []).map((s: any) => (<div key={s.id}><p>{s.name}: {s.description ?? ''} probabilità su {s.probability_up ?? 0}% / giù {s.probability_down ?? 0}%</p></div>))}
-        <ScenarioForm />
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} currentPrice={h.current_price === null ? null : Number(h.current_price)} currency={h.currency} /></div>))}
       </section>
       <section>
         <h2>Dividendi</h2>
