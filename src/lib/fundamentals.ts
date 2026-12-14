@@ -3,9 +3,13 @@
 // - Variazione 1 mese / 3 mesi: chiusure reali (ultima disponibile <= data obiettivo).
 // - Dividendo 12 mesi e rendimento: somma degli eventi dividendo reali degli
 //   ultimi 365 giorni / prezzo attuale.
-// - dividendEvents: tutti gli eventi dividendo reali degli ultimi 4 anni
+// - dividendEvents: tutti gli eventi dividendo reali degli ultimi 6 anni
 //   (servono al metodo del team per la crescita dei dividendi e al calendario
-//   dividendi stimato).
+//   dividendi stimato). Il DDM usa solo gli ultimi 4 anni (filtro in
+//   team-pricing.ts) così la finestra più lunga non cambia il metodo.
+// - dividendGrowth5y: crescita annua composta (CAGR) dei dividendi tra i
+//   5 anni solari completi più recenti; null se non ci sono 5 anni completi
+//   o il primo anno è zero. È la metrica della crescita dei dividendi.
 // FCF, EPS, debito e target consenso non sono qui perche' Yahoo li blocca senza
 // autenticazione: restano in company_data (bilancio o inserimento manuale).
 
@@ -20,6 +24,7 @@ export interface Fundamentals {
   high52: number | null;
   ttmDividend: number;
   dividendYield: number | null;
+  dividendGrowth5y: number | null;
   dividendEvents: { date: string; amount: number }[];
 }
 
@@ -30,8 +35,8 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   if (!symbol) return null;
   const nowSec = Math.floor(Date.now() / 1000);
   const yearAgoSec = nowSec - 365 * 24 * 60 * 60;
-  const fourYearsAgoSec = nowSec - 4 * 365 * 24 * 60 * 60;
-  const url = (host: string) => `https://${host}/v8/finance/chart/${symbol.toLowerCase()}?period1=${fourYearsAgoSec}&period2=${nowSec}&interval=1d&events=div`;
+  const sixYearsAgoSec = nowSec - 6 * 365 * 24 * 60 * 60;
+  const url = (host: string) => `https://${host}/v8/finance/chart/${symbol.toLowerCase()}?period1=${sixYearsAgoSec}&period2=${nowSec}&interval=1d&events=div`;
   let json: any = null;
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
     try {
@@ -64,13 +69,27 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   const dividendEvents: { date: string; amount: number }[] = [];
   let ttmDividend = 0;
   for (const ev of Object.values(dividends) as any[]) {
-    if (ev && typeof ev.amount === 'number' && typeof ev.date === 'number' && ev.date >= fourYearsAgoSec && ev.date <= nowSec) {
+    if (ev && typeof ev.amount === 'number' && typeof ev.date === 'number' && ev.date >= sixYearsAgoSec && ev.date <= nowSec) {
       const d = new Date(ev.date * 1000).toISOString().slice(0, 10);
       dividendEvents.push({ date: d, amount: ev.amount });
       if (ev.date >= yearAgoSec) ttmDividend += ev.amount;
     }
   }
   dividendEvents.sort((a, b) => a.date.localeCompare(b.date));
+  // Crescita dei dividendi a 5 anni: solo anni solari completi.
+  let dividendGrowth5y: number | null = null;
+  const currentYear = new Date().getFullYear();
+  const byYear = new Map<number, number>();
+  for (const ev of dividendEvents) {
+    const y = Number(ev.date.slice(0, 4));
+    if (y < currentYear) byYear.set(y, (byYear.get(y) ?? 0) + ev.amount);
+  }
+  const completeYears = [...byYear.entries()].sort(([a], [b]) => a - b).slice(-5);
+  if (completeYears.length === 5) {
+    const first = completeYears[0][1];
+    const last = completeYears[4][1];
+    if (first > 0 && last > 0) dividendGrowth5y = Math.pow(last / first, 1 / 4) - 1;
+  }
   return {
     symbol,
     name: meta.longName || meta.shortName || symbol,
@@ -82,6 +101,7 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
     high52: typeof meta.fiftyTwoWeekHigh === 'number' ? meta.fiftyTwoWeekHigh : null,
     ttmDividend,
     dividendYield: price > 0 ? ttmDividend / price : null,
+    dividendGrowth5y,
     dividendEvents,
   };
 }
