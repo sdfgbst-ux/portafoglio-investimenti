@@ -24,7 +24,7 @@ export default function ResetPasswordPage() {
     window.location.href = '/';
   }
   return (
-    <div>
+    <div className="auth-card">
       <h1>Imposta la password</h1>
       {!ready ? (<p>{message}</p>) : (
         <form onSubmit={savePassword}>
@@ -34,7 +34,6 @@ export default function ResetPasswordPage() {
         </form>
       )}
       {message && ready && <p>{message}</p>}
-      <p><a href="/login">Torna al login</a></p>
     </div>
   );
 }
