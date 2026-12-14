@@ -6,6 +6,7 @@ type Holding = { id: string; ticker: string; quantity: number; average_price: nu
 
 export default function HoldingActions({ holding }: { holding: Holding }) {
   const [editing, setEditing] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [quantity, setQuantity] = useState(String(holding.quantity));
   const [averagePrice, setAveragePrice] = useState(String(holding.average_price));
   const [targetAllocation, setTargetAllocation] = useState(holding.target_allocation !== null && holding.target_allocation !== undefined ? String(holding.target_allocation) : '');
@@ -25,12 +26,11 @@ export default function HoldingActions({ holding }: { holding: Holding }) {
   }
 
   async function onDelete() {
-    if (!window.confirm(`Eliminare la posizione ${holding.ticker}? Verranno eliminati anche dividendi e scenari collegati.`)) return;
     setBusy(true);
     setError('');
     const supabase = createClient();
     const { error } = await supabase.from('holdings').delete().eq('id', holding.id);
-    if (error) { setError(error.message); setBusy(false); return; }
+    if (error) { setError(error.message); setBusy(false); setConfirming(false); return; }
     window.location.reload();
   }
 
@@ -47,10 +47,20 @@ export default function HoldingActions({ holding }: { holding: Holding }) {
       </span>
     );
   }
+  if (confirming) {
+    return (
+      <span>
+        Eliminare {holding.ticker}? Verranno eliminati anche dividendi e scenari collegati.{' '}
+        <button type="button" onClick={onDelete} disabled={busy}>Conferma</button>{' '}
+        <button type="button" onClick={() => setConfirming(false)}>Annulla</button>
+        {error ? <span style={{ color: 'red' }}>{error}</span> : null}
+      </span>
+    );
+  }
   return (
     <span>
       <button type="button" onClick={() => setEditing(true)}>Modifica</button>{' '}
-      <button type="button" onClick={onDelete} disabled={busy}>Elimina</button>
+      <button type="button" onClick={() => setConfirming(true)} disabled={busy}>Elimina</button>
       {error ? <span style={{ color: 'red' }}>{error}</span> : null}
     </span>
   );
