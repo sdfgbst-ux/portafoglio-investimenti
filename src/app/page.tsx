@@ -209,11 +209,11 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Dati compagnia</h2>
-        {companyData.map((c: any) => (<div key={c.ticker}><h3>{c.ticker} - {c.name}</h3><p>Prezzo: {c.price} {c.currency}</p><p>Market cap: {c.market_cap}</p><p>Dividendo: {c.dividend_yield}</p></div>))}
+        {companyData.length === 0 ? <p>Nessun dato compagnia verificato ancora.</p> : companyData.map((c: any) => (<div key={c.ticker}><h3>{c.ticker} - {c.name}</h3><p>FCF: {c.fcf ?? 'n.d.'} {c.fcf_currency ?? ''}</p><p>EPS: {c.eps ?? 'n.d.'}</p><p>Debito: {c.total_debt ?? 'n.d.'}</p><p>Target consenso: {c.consensus_target ?? 'n.d.'} {c.consensus_target_currency ?? ''}</p><p>Fonte: {c.source_url ? <a href={c.source_url} target="_blank" rel="noreferrer">{c.source_name ?? 'fonte'}</a> : (c.source_name ?? 'n.d.')}</p><p>Verificato il: {c.verified_at ? new Date(c.verified_at).toLocaleDateString('it-IT') : '—'}</p></div>))}
       </section>
       <section>
         <h2>Notizie</h2>
-        {newsItems.map((n: any) => (<article key={n.id}><h3><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></h3><p>{n.ticker} - {new Date(n.published_at).toLocaleDateString('it-IT')}</p><p>{n.summary}</p></article>))}
+        {newsItems.length === 0 ? <p>Nessuna notizia verificata ancora per i tuoi titoli.</p> : newsItems.map((n: any) => (<article key={n.id}><h3><a href={n.source_url} target="_blank" rel="noreferrer">{n.title}</a></h3><p>{n.ticker} - {n.source_name ?? '—'} - {new Date(n.published_at).toLocaleDateString('it-IT')}</p><p>{n.summary}</p></article>))}
       </section>
     </main>
   );
