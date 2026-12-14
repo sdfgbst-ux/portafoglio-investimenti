@@ -1,6 +1,6 @@
 type ChartPoint = { date: string; value: number };
 
-export default function Chart({ data, benchmark }: { data: ChartPoint[]; benchmark?: ChartPoint[] }) {
+export default function Chart({ data, benchmark, benchmarkName = 'Euro Stoxx 50' }: { data: ChartPoint[]; benchmark?: ChartPoint[]; benchmarkName?: string }) {
   if (!data || data.length === 0) return null;
   const W = 920;
   const H = 280;
@@ -38,8 +38,8 @@ export default function Chart({ data, benchmark }: { data: ChartPoint[]; benchma
     const lastBench = benchNorm[benchNorm.length - 1];
     return (
       <div>
-        <div className="chart-legend"><span><span className="swatch" />Portafoglio (base 100)</span><span><span className="swatch bench" />Euro Stoxx 50 (base 100)</span></div>
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Andamento del portafoglio e Euro Stoxx 50">
+        <div className="chart-legend"><span><span className="swatch" />Portafoglio (base 100)</span><span><span className="swatch bench" />{benchmarkName} (base 100)</span></div>
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={`Andamento del portafoglio e ${benchmarkName}`}>
           {ticks.map((t) => (
             <g key={t}>
               <line x1={padL} x2={W - padR} y1={y(t)} y2={y(t)} stroke="#e3e8ee" strokeWidth={1} />
@@ -51,11 +51,11 @@ export default function Chart({ data, benchmark }: { data: ChartPoint[]; benchma
           <circle cx={x(common.length - 1)} cy={y(lastPort.value)} r={3} fill="#0b2a4a" />
           <circle cx={x(common.length - 1)} cy={y(lastBench.value)} r={3} fill="#8a97a3" />
           <text x={x(common.length - 1)} y={y(lastPort.value) - 10} textAnchor="end" fontSize={13} fontWeight={700} fill="#0b2a4a">Portafoglio {lastPort.value.toFixed(1)}</text>
-          <text x={x(common.length - 1)} y={y(lastBench.value) + 18} textAnchor="end" fontSize={13} fontWeight={700} fill="#8a97a3">Euro Stoxx 50 {lastBench.value.toFixed(1)}</text>
+          <text x={x(common.length - 1)} y={y(lastBench.value) + 18} textAnchor="end" fontSize={13} fontWeight={700} fill="#8a97a3">{benchmarkName} {lastBench.value.toFixed(1)}</text>
           <text x={x(0)} y={baseY + 20} textAnchor="start" fontSize={12} fill="#6b7684">{fmtDay(common[0].date)}</text>
           <text x={x(common.length - 1)} y={baseY + 20} textAnchor="end" fontSize={12} fill="#6b7684">{fmtDay(common[common.length - 1].date)}</text>
         </svg>
-        <p className="subtitle">Portafoglio: {fmtPct(lastPort.value - 100)} · Euro Stoxx 50: {fmtPct(lastBench.value - 100)} · {common.length} giorni</p>
+        <p className="subtitle">Portafoglio: {fmtPct(lastPort.value - 100)} · {benchmarkName}: {fmtPct(lastBench.value - 100)} · {common.length} giorni</p>
       </div>
     );
   }
