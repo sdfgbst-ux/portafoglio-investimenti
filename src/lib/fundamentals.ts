@@ -1,4 +1,11 @@
 // Fondamentali chiave da Yahoo Finance (endpoint chart v8, senza autenticazione).
+// - Prezzo, minimo/massimo 52 settimane: da chart meta.
+// - Variazione 1 mese / 3 mesi: chiusure reali (ultima disponibile <= data obiettivo).
+// - Dividendo 12 mesi e rendimento: somma degli eventi dividendo reali degli
+//   ultimi 365 giorni / prezzo attuale.
+// - dividendEvents: tutti gli eventi dividendo reali degli ultimi 4 anni
+//   (servono al metodo del team per la crescita dei dividendi e al calendario
+//   dividendi stimato).
 // FCF, EPS, debito e target consenso non sono qui perche' Yahoo li blocca senza
 // autenticazione: restano in company_data (bilancio o inserimento manuale).
 
@@ -13,6 +20,7 @@ export interface Fundamentals {
   high52: number | null;
   ttmDividend: number;
   dividendYield: number | null;
+  dividendEvents: { date: string; amount: number }[];
 }
 
 const UA = { 'User-Agent': 'Mozilla/5.0' };
@@ -22,7 +30,8 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   if (!symbol) return null;
   const nowSec = Math.floor(Date.now() / 1000);
   const yearAgoSec = nowSec - 365 * 24 * 60 * 60;
-  const url = (host: string) => `https://${host}/v8/finance/chart/${symbol.toLowerCase()}?period1=${yearAgoSec}&period2=${nowSec}&interval=1d&events=div`;
+  const fourYearsAgoSec = nowSec - 4 * 365 * 24 * 60 * 60;
+  const url = (host: string) => `https://${host}/v8/finance/chart/${symbol.toLowerCase()}?period1=${fourYearsAgoSec}&period2=${nowSec}&interval=1d&events=div`;
   let json: any = null;
   for (const host of ['query1.finance.yahoo.com', 'query2.finance.yahoo.com']) {
     try {
@@ -52,10 +61,16 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   const close30 = closeAtOrBefore(nowSec - 30 * 24 * 60 * 60);
   const close90 = closeAtOrBefore(nowSec - 90 * 24 * 60 * 60);
   const dividends = result.events?.dividends ?? {};
+  const dividendEvents: { date: string; amount: number }[] = [];
   let ttmDividend = 0;
   for (const ev of Object.values(dividends) as any[]) {
-    if (ev && typeof ev.amount === 'number' && typeof ev.date === 'number' && ev.date >= yearAgoSec && ev.date <= nowSec) ttmDividend += ev.amount;
+    if (ev && typeof ev.amount === 'number' && typeof ev.date === 'number' && ev.date >= fourYearsAgoSec && ev.date <= nowSec) {
+      const d = new Date(ev.date * 1000).toISOString().slice(0, 10);
+      dividendEvents.push({ date: d, amount: ev.amount });
+      if (ev.date >= yearAgoSec) ttmDividend += ev.amount;
+    }
   }
+  dividendEvents.sort((a, b) => a.date.localeCompare(b.date));
   return {
     symbol,
     name: meta.longName || meta.shortName || symbol,
@@ -67,5 +82,6 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
     high52: typeof meta.fiftyTwoWeekHigh === 'number' ? meta.fiftyTwoWeekHigh : null,
     ttmDividend,
     dividendYield: price > 0 ? ttmDividend / price : null,
+    dividendEvents,
   };
 }
