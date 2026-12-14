@@ -297,3 +297,8 @@ create policy "news_select_auth" on public.news_items
   for select using (auth.role() = 'authenticated');
 create policy "fx_select_auth" on public.fx_rates
   for select using (auth.role() = 'authenticated');
+
+-- Policy company_data: scrittura per utenti autenticati (prima era in sola lettura).
+create policy "company_data_insert_auth" on public.company_data for insert with check (auth.role() = 'authenticated');
+create policy "company_data_update_auth" on public.company_data for update using (auth.role() = 'authenticated');
+create policy "company_data_delete_auth" on public.company_data for delete using (auth.role() = 'authenticated');
