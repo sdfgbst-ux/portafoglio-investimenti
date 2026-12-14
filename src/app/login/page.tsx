@@ -1,29 +1,15 @@
 'use client';
+export const dynamic = 'force-dynamic';
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
-
-// Login con email + password (Supabase Auth).
-// La registrazione di nuovi utenti è disattivata di default in Supabase:
-// Luca crea gli account da Dashboard Supabase o da /admin con invite,
-// poi l'utente imposta la propria password al primo accesso (vedi GUIDA-UTENTI.md).
 export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [message, setMessage] = useState('');
-  const supabase = createClient();
-
-  async function signIn(e: React.FormEvent) {
-    e.preventDefault();
-    const { error } = await supabase.auth.signInWithPassword({ email, password });
-    setMessage(error ? `Errore: ${error.message}` : 'Accesso effettuato. Reindirizzamento…');
-    if (!error) window.location.href = '/';
-  }
-
-  async function signOut() {
-    await supabase.auth.signOut();
-    setMessage('Sei uscito. Effettua di nuovo il login.');
-  }
-
+  const getSupabase = () => createClient();
+  async function signIn(e: React.FormEvent) { e.preventDefault(); const { error } = await getSupabase().auth.signInWithPassword({ email, password }); setMessage(error ? `Errore: ${error.message}` : 'Accesso effettuato. Reindirizzamento…'); if (!error) window.location.href = '/'; }
+  async function forgotPassword() { if (!email) { setMessage('Inserisci prima la tua email qui sopra, poi premi "Password dimenticata?".'); return; } const { error } = await getSupabase().auth.resetPasswordForEmail(email, { redirectTo: `${window.location.origin}/auth/callback?next=/reset-password` }); setMessage(error ? `Errore: ${error.message}` : 'Email di recupero inviata. Apri il link e imposta la nuova password.'); }
+  async function signOut() { await getSupabase().auth.signOut(); setMessage('Sei uscito. Effettua di nuovo il login.'); }
   return (
     <div>
       <h1>Accedi</h1>
@@ -34,7 +20,9 @@ export default function LoginPage() {
         <button type="button" onClick={signOut}>Esci</button>
       </form>
       {message && <p>{message}</p>}
-      <p>Non hai un account? Chiedi a Luca (admin) il codice di invito: al primo accesso imposti la tua password personale, che l'admin non conosce.</p>
+      <p><button type="button" onClick={forgotPassword}>Password dimenticata?</button></p>
+      <p>Non hai un account? <a href="/register">Registrati</a> con email e password: al primo accesso imposti la tua password personale. Luca (admin) ti promuove poi ad amministratore se sei tu.</p>
+      <p>Hai ricevuto un invito? Apri il link dell'email: ti porta a impostare la password, poi accedi da qui.</p>
     </div>
   );
 }
