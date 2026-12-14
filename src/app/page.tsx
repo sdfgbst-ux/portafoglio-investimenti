@@ -196,8 +196,8 @@ export default async function Dashboard() {
         {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : newsList.slice(0, 10).map((n) => (
           <article key={n.id} className="news-item">
             <span className="news-tag">{n.ticker}</span>
-            <h3><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></h3>
-            <p className="news-meta">{n.source} · {new Date(n.published_at).toLocaleDateString('it-IT')}</p>
+            <h3><a href={n.source_url} target="_blank" rel="noreferrer">{n.title}</a></h3>
+            <p className="news-meta">{n.source_name} · {new Date(n.published_at).toLocaleDateString('it-IT')}</p>
           </article>
         ))}
         <p className="small">Solo notizie di borsa e di società.</p>
@@ -225,7 +225,7 @@ export default async function Dashboard() {
                 </tbody>
               </table>
               {scenariosForHolding.length > 0 && <p>Valore atteso: {formatMoney(expected, scenariosForHolding[0]?.target_currency ?? 'EUR')}</p>}
-              <ScenarioForm holdingId={h.id} ticker={h.ticker} />
+              <ScenarioForm holdingId={h.id} currentPrice={h.current_price} currency={h.currency} />
               <DividendForm holdingId={h.id} ticker={h.ticker} />
             </div>
           );
@@ -325,18 +325,24 @@ export default async function Dashboard() {
             <div key={h.id}>
               <h4>{h.ticker}</h4>
               {dataForHolding.length === 0 ? <p className="small">Nessun dato compagnia.</p> : (
-                <ul>
-                  {dataForHolding.map((c) => (
-                    <li key={c.id}>
-                      <strong>{c.company_name ?? c.ticker}</strong>
-                      {c.sector ? ` — ${c.sector}` : ''}
-                      {c.industry ? ` · ${c.industry}` : ''}
-                      {c.description ? <p>{c.description}</p> : null}
-                    </li>
-                  ))}
-                </ul>
+                <table className="mbb">
+                  <thead><tr><th className="num">FCF</th><th className="num">EPS</th><th className="num">Debito</th><th className="num">Target consenso</th><th className="num">Analisti</th><th>Fonte</th><th>Verificato il</th></tr></thead>
+                  <tbody>
+                    {dataForHolding.map((c) => (
+                      <tr key={c.id}>
+                        <td className="num">{c.fcf != null ? formatMoney(Number(c.fcf), h.currency) : '—'}</td>
+                        <td className="num">{c.eps != null ? Number(c.eps) : '—'}</td>
+                        <td className="num">{c.total_debt != null ? formatMoney(Number(c.total_debt), h.currency) : '—'}</td>
+                        <td className="num">{c.consensus_target != null ? formatMoney(Number(c.consensus_target), h.currency) : '—'}</td>
+                        <td className="num">{c.consensus_analysts ?? '—'}</td>
+                        <td>{c.source_name ?? '—'}</td>
+                        <td>{c.verified_at ? new Date(c.verified_at).toLocaleDateString('it-IT') : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               )}
-              <CompanyDataForm holdingId={h.id} ticker={h.ticker} />
+              <CompanyDataForm ticker={h.ticker} currency={h.currency} />
             </div>
           );
         })}
