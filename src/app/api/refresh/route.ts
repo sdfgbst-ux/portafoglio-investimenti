@@ -70,11 +70,12 @@ export async function GET(req: Request) {
         price = meta.regularMarketPrice;
         priceDate = meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000) : null;
       }
-      const symbolOk = String(result.symbol || '').toLowerCase() === symbol;
+      // Yahoo mette il simbolo in meta.symbol (non in result.symbol).
+      const symbolOk = String(meta.symbol || result.symbol || '').toLowerCase() === symbol;
       const currencyOk = meta.currency === h.currency;
       const fresh = priceDate ? Date.now() - priceDate.getTime() <= 7 * 24 * 3600 * 1000 : false;
       if (!symbolOk || !currencyOk || !price || price <= 0 || !fresh) {
-        errors.push(h.ticker + ': prezzo non verificato (simbolo=' + (result.symbol || '?') + ' valuta=' + (meta.currency || '?') + ' prezzo=' + price + ' data=' + (priceDate ? priceDate.toISOString() : 'null') + ')');
+        errors.push(h.ticker + ': prezzo non verificato (simbolo=' + (meta.symbol || result.symbol || '?') + ' valuta=' + (meta.currency || '?') + ' prezzo=' + price + ' data=' + (priceDate ? priceDate.toISOString() : 'null') + ')');
         continue;
       }
       const { error } = await admin.from('holdings').update({
@@ -99,13 +100,13 @@ export async function GET(req: Request) {
     for (const cur of Object.keys(rates)) {
       const eurRate = Number(rates[cur]);
       if (!eurRate) continue;
-      const { error } = await admin.from('fx_rates').insert({
+      const { error } = await admin.from('fx_rates').upsert({
         base_currency: cur,
         quote_currency: 'EUR',
         rate: 1 / eurRate,
         source: 'Frankfurter (BCE)',
         as_of: asOf,
-      });
+      }, { onConflict: 'base_currency,quote_currency,as_of' });
       if (!error) fx++;
       else errors.push('fx ' + cur + ': ' + error.message);
     }
