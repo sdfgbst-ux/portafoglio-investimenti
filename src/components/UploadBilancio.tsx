@@ -27,27 +27,28 @@ export default function UploadBilancio({ holdingId, ticker }: { holdingId?: stri
       const path = `${user.id}/${Date.now()}-${file.name}`;
       const { error } = await supabase.storage.from('bilanci').upload(path, file);
       if (error) { setMessage(`Errore upload: ${error.message}. Verifica che il bucket "bilanci" esista ed è privato.`); return; }
-      await supabase.from('documents').insert({
+      const { error: docError } = await supabase.from('documents').insert({
         user_id: user.id, holding_id: holdingId ?? null, ticker: ticker ?? null,
         file_name: file.name, storage_path: path, mime_type: file.type,
         extracted_fcf: fcf ? Number(fcf) : null, extracted_eps: eps ? Number(eps) : null, extracted_debt: debt ? Number(debt) : null,
         extracted_notes: 'Valori letti dal bilancio caricato dall\'utente; hanno priorità sui dati web nel modello.',
       });
+      if (docError) { setMessage(`File caricato, ma il salvataggio del record è fallito: ${docError.message}`); return; }
       if (ticker && (fcf || eps || debt)) {
-        await supabase.from('company_data').delete().eq('ticker', ticker);
-        await supabase.from('company_data').insert({
-          ticker,
-          name: ticker,
-          fcf: fcf ? Number(fcf) : null,
-          fcf_currency: currency,
-          eps: eps ? Number(eps) : null,
-          eps_currency: currency,
-          total_debt: debt ? Number(debt) : null,
-          debt_currency: currency,
-          source_name: "Bilancio caricato dall'utente (" + file.name + ")",
-          source_url: null,
+        const { error: delError } = await supabase.from('company_data').delete().eq('ticker', ticker);
+        if (delError) { setMessage(`Bilancio caricato, ma i vecchi dati compagnia non si sono cancellati: ${delError.message}`); return; }
+        const { error: cdError } = await supabase.from('company_data').insert({
+          ticker, name: ticker,
+          fcf: fcf ? Number(fcf) : null, fcf_currency: currency,
+          eps: eps ? Number(eps) : null, eps_currency: currency,
+          total_debt: debt ? Number(debt) : null, debt_currency: currency,
+          source_name: "Bilancio caricato dall'utente (" + file.name + ")", source_url: null,
           verified_at: new Date().toISOString(),
         });
+        if (cdError) { setMessage(`Bilancio caricato, ma i valori non sono entrati nei dati compagnia: ${cdError.message}`); return; }
+      } else if (fcf || eps || debt) {
+        setMessage('Bilancio caricato, ma senza ticker i valori non alimentano i dati compagnia: ricarica dal modulo della posizione.');
+        return;
       }
       setMessage('Bilancio caricato e valori salvati.');
       window.location.reload();
