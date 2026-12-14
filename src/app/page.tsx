@@ -129,25 +129,7 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Scenari</h2>
-        {(scenarios ?? []).length === 0 ? <p>Nessuno scenario salvato ancora.</p> : (
-          <table>
-            <thead><tr><th>Titolo</th><th>Scenario</th><th>Target</th><th>Probabilità</th><th>Fonte</th></tr></thead>
-            <tbody>
-              {(scenarios ?? []).map((s: any) => {
-                const holding = holdingsList.find((x: any) => x.id === s.holding_id);
-                return (
-                  <tr key={s.id}>
-                    <td>{holding ? holding.ticker : ''}</td>
-                    <td>{s.scenario}</td>
-                    <td>{formatMoney(Number(s.target_price), s.target_currency)}</td>
-                    <td>{(Number(s.probability) * 100).toFixed(0) + ' %'}</td>
-                    <td>{s.source}</td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        )}
+        {(scenarios ?? []).map((s: any) => (<div key={s.id}><p>{s.name}: {s.description ?? ''} probabilità su {s.probability_up ?? 0}% / giù {s.probability_down ?? 0}%</p></div>))}
         {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} currentPrice={h.current_price === null ? null : Number(h.current_price)} currency={h.currency} /></div>))}
       </section>
       <section>
@@ -188,43 +170,20 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Bilanci caricati</h2>
-        {(documents ?? []).length === 0 ? <p>Nessun bilancio caricato ancora.</p> : (
-          <table>
-            <thead><tr><th>File</th><th>Ticker</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Caricato il</th></tr></thead>
-            <tbody>
-              {(documents ?? []).map((b: any) => (
-                <tr key={b.id}>
-                  <td>{b.file_name}</td>
-                  <td>{b.ticker}</td>
-                  <td>{b.extracted_fcf ?? 'n.d.'}</td>
-                  <td>{b.extracted_eps ?? 'n.d.'}</td>
-                  <td>{b.extracted_debt ?? 'n.d.'}</td>
-                  <td>{b.uploaded_at ? new Date(b.uploaded_at).toLocaleDateString('it-IT') : '—'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        )}
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><UploadBilancio holdingId={h.id} ticker={h.ticker} /></div>)}
+        <table>
+          <thead><tr><th>File</th><th>Anno</th><th>Ticker</th><th>Caricato il</th></tr></thead>
+          <tbody>{(documents ?? []).map((b: any) => (<tr key={b.id}><td><a href={b.file_url} target="_blank" rel="noreferrer">{b.file_name}</a></td><td>{b.year}</td><td>{b.ticker}</td><td>{new Date(b.created_at).toLocaleDateString('it-IT')}</td></tr>))}</tbody>
+        </table>
+        <UploadBilancio />
         <p>Per caricare un bilancio vai alla pagina <Link href="/bilanci">Bilanci</Link>.</p>
       </section>
       <section>
         <h2>Dati compagnia</h2>
-        {companyData.length === 0 ? <p>Nessun dato compagnia verificato ancora.</p> : companyData.map((c: any) => (
-          <div key={c.ticker}>
-            <h3>{c.ticker} - {c.name}</h3>
-            <p>FCF: {c.fcf != null ? formatMoney(c.fcf, c.fcf_currency ?? 'EUR') : 'n.d.'}</p>
-            <p>EPS: {c.eps ?? 'n.d.'}</p>
-            <p>Debito: {c.total_debt != null ? formatMoney(c.total_debt, c.fcf_currency ?? 'EUR') : 'n.d.'}</p>
-            <p>Target consenso: {c.consensus_target != null ? formatMoney(c.consensus_target, c.consensus_target_currency ?? 'EUR') : 'n.d.'}</p>
-            <p>Fonte: {c.source_url ? <a href={c.source_url} target="_blank" rel="noreferrer">{c.source_name ?? c.source_url}</a> : (c.source_name ?? 'n.d.')}</p>
-            <p>Verificato il: {c.verified_at ? new Date(c.verified_at).toLocaleDateString('it-IT') : 'n.d.'}</p>
-          </div>
-        ))}
+        {companyData.map((c: any) => (<div key={c.ticker}><h3>{c.ticker} - {c.name}</h3><p>Prezzo: {c.price} {c.currency}</p><p>Market cap: {c.market_cap}</p><p>Dividendo: {c.dividend_yield}</p></div>))}
       </section>
       <section>
         <h2>Notizie</h2>
-        {newsItems.length === 0 ? <p>Nessuna notizia verificata ancora per i tuoi titoli.</p> : newsItems.map((n: any) => (<article key={n.id}><h3><a href={n.source_url} target="_blank" rel="noreferrer">{n.title}</a></h3><p>{n.ticker} - {n.source_name} - {new Date(n.published_at).toLocaleDateString('it-IT')}</p><p>{n.summary}</p></article>))}
+        {newsItems.map((n: any) => (<article key={n.id}><h3><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></h3><p>{n.ticker} - {new Date(n.published_at).toLocaleDateString('it-IT')}</p><p>{n.summary}</p></article>))}
       </section>
     </main>
   );
