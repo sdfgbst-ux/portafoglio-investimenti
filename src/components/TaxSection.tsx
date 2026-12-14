@@ -40,12 +40,12 @@ export default function TaxSection({
   return (
     <div>
       {years.length === 0 && pirRows.length === 0 ? (
-        <p className="small">Le stime fiscali appaiono con il primo dividendo incassato o la prima vendita. L&apos;ammissibilità PIR dei titoli appare non appena inserisci una posizione.</p>
+        <p className="small">Le stime fiscali appaiono con il primo dividendo incassato o la prima vendita. Le aliquote: 26% su dividendi e plusvalenze, 12,5% sui titoli di Stato italiani e UE.</p>
       ) : (
         <>
           {years.length > 0 && (
             <table className="mbb">
-              <thead><tr><th>Anno</th><th className="num">Dividendi (EUR)</th><th className="num">Imposta dividendi (26%)</th><th className="num">Plusv. nette (EUR)</th><th className="num">Imposta plusv. (26%)</th></tr></thead>
+              <thead><tr><th>Anno</th><th className="num">Dividendi (EUR)</th><th className="num">Imposta dividendi 26%</th><th className="num">Plusvalenze nette (EUR)</th><th className="num">Imposta plusvalenze 26%</th></tr></thead>
               <tbody>
                 {years.map((y) => {
                   const divs = divMap.get(y) ?? 0;
@@ -64,15 +64,15 @@ export default function TaxSection({
                   <td><strong>Totale stimato</strong></td>
                   <td className="num"><strong>{formatMoney(dividendsByYear.reduce((s, d) => s + d.total, 0), 'EUR')}</strong></td>
                   <td className="num"><strong>{formatMoney(totalDivTax, 'EUR')}</strong></td>
-                  <td className="num"><strong>{formatMoney(realizedByYear.reduce((s, r) => s + Math.max(0, r.net), 0), 'EUR')}</strong></td>
+                  <td className="num"><strong>{formatMoney(realizedByYear.reduce((s, r) => s + r.net, 0), 'EUR')}</strong></td>
                   <td className="num"><strong>{formatMoney(totalGainTax, 'EUR')}</strong></td>
                 </tr>
               </tbody>
             </table>
           )}
-          <p><strong>Minusvalenze disponibili (zainetto): {formatMoney(unusedLossesEur, 'EUR')}</strong> — utilizzabili entro 4 anni per compensare le plusvalenze; le imposte indicate sopra non tengono conto di questa compensazione.</p>
+          <p><strong>Minusvalenze disponibili (zainetto): {formatMoney(unusedLossesEur, 'EUR')}</strong> — stima delle perdite realizzate negli ultimi 4 anni non ancora compensate da plusvalenze. Compensano le prossime plusvalenze, entro 4 anni dalla perdita.</p>
           {portfolioValueEur > 0 && (
-            <p><strong>Bollo stimato (0,2%): {formatMoney(bollo, 'EUR')}</strong> sul valore attuale del portafoglio di {formatMoney(portfolioValueEur, 'EUR')}.</p>
+            <p><strong>Bollo stimato: {formatMoney(bollo, 'EUR')} all&apos;anno</strong> — 0,2% del valore del portafoglio, si paga ogni anno anche senza vendere.</p>
           )}
           {pirRows.length > 0 && (
             <>
@@ -119,7 +119,7 @@ export default function TaxSection({
           )}
         </>
       )}
-      <p className="small">Stime indicative, non consulenza fiscale. La regola delle minusvalenze è quella italiana: la perdita va prima coperta dai fondi comuni italiani e dalle gestioni, non è una compensazione libera come in altri Paesi. Il bollo per le banche italiane è 0,2% annuo (con minimo 34,20 € per persone fisiche).</p>
+      <p className="small">Stime indicative, non consulenza fiscale. I dividendi esteri possono aver già subito una ritenuta alla fonte (es. 15% USA con modulo W-8BEN): in Italia si paga il 26% con il credito per quanto già pagato all&apos;estero. I titoli di Stato italiani e UE pagano il 12,5% invece del 26%. Verifica la tua situazione con un commercialista.</p>
     </div>
   );
 }
