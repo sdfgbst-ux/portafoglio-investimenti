@@ -9,7 +9,10 @@ export const RELIABLE_SOURCES = [
   { name: 'Deutsche Börse', url: 'https://www.deutsche-boerse.com/', note: 'Titoli tedeschi (es. Allianz).' },
   { name: 'SIX Swiss Exchange', url: 'https://www.six-group.com/', note: 'Titoli svizzeri (es. Novartis).' },
   { name: 'London Stock Exchange', url: 'https://www.londonstockexchange.com/', note: 'Titoli UK (es. Unilever).' },
-  { name: 'Stooq (quotazioni di fine giornata, CSV gratuito)', url: 'https://stooq.com/', note: 'Usato dal job di aggiornamento solo come fonte di prezzo; verificare il simbolo esatto (es. pst.mi, enel.mi).' },
+  { name: 'Yahoo Finance (prezzi di chiusura, senza chiave)', url: 'https://finance.yahoo.com/', note: 'Prezzi di chiusura usati dal job di aggiornamento; fonte non ufficiale da verificare.' },
+  { name: 'Frankfurter / BCE (cambi EUR)', url: 'https://www.frankfurter.app/', note: 'Cambi EUR di riferimento BCE, usati dal job di aggiornamento per convertire i valori in EUR.' },
+  { name: 'Google News RSS (notizie)', url: 'https://news.google.com/', note: 'Notizie con link alla testata originale; nessuna notizia riassunta o inventata.' },
+  { name: 'Stooq', url: 'https://stooq.com/', note: 'NON più usabile da script: dal 2026 richiede API key via captcha e blocca i client non-browser.' },
   { name: 'BCE — tassi di cambio di riferimento', url: 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html', note: 'Cambi EUR di riferimento per le conversioni.' },
   { name: 'JPMorgan — lettera annuale agli azionisti', url: 'https://www.jpmorganchase.com/investor-relations', note: 'Lente macro: usare solo il testo originale, non riassunti secondari.' },
 ] as const;
