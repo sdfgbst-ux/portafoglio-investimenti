@@ -32,7 +32,7 @@ export default async function Dashboard() {
 
   const rows = holdingsList.map((h: any) => {
     const divs = (dividends ?? []).filter((d: any) => d.holding_id === h.id).reduce((s: number, d: any) => s + Number(d.amount || 0), 0);
-    const calc = { ticker: h.ticker, quantity: Number(h.quantity), averagePrice: Number(h.average_price), currency: h.currency, currentPrice: h.current_price == null ? null : Number(h.current_price), currentPriceCurrency: h.current_price_currency ?? h.currency, priceSource: h.price_source ?? '', priceAsOf: h.price_as_of ?? '' };
+    const calc = { ticker: h.ticker, quantity: Number(h.quantity), averagePrice: Number(h.average_price), currency: h.currency, currentPrice: h.current_price == null ? null : Number(h.current_price), currentPriceCurrency: h.current_price_currency ?? h.currency, priceSource: h.price_source ?? '', priceAsOf: h.price_as_of ?? '', dividendsReceived: divs };
     return { h, divs, cost: holdingCost(calc), value: holdingValue(calc), ret: holdingReturnPct(calc), mismatch: currencyMismatch(h.currency, h.current_price_currency) };
   });
   const totalCost = rows.reduce((s, r) => s + r.cost, 0);
