@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
+import { checkGuardrails, DEFAULT_GUARDRAILS } from '@/lib/guardrails';
 
 export const dynamic = 'force-dynamic';
 
@@ -196,7 +197,7 @@ export async function GET(req: Request) {
     if (!(row.base_currency in fxMap)) fxMap[row.base_currency] = Number(row.rate);
   }
 
-  const { data: allHoldings } = await admin.from('holdings').select('user_id, quantity, average_price, currency, current_price, current_price_currency');
+  const { data: allHoldings } = await admin.from('holdings').select('id, user_id, ticker, quantity, average_price, currency, current_price, current_price_currency, sector');
   const byUser: Record<string, any[]> = {};
   for (const h of allHoldings || []) {
     if (!byUser[h.user_id]) byUser[h.user_id] = [];
@@ -320,6 +321,84 @@ export async function GET(req: Request) {
     }
   }
 
+  // Guardrail di costruzione: pesi per posizione/settore e rendimento minimo.
+  // Avvisi sulla watchlist: movimento oltre il 5% o prezzo vicino al minimo
+  // a 52 settimane (entro il 5% sopra il minimo).
+  let guardrails_checked = 0;
+  let watchlist_checked = 0;
+  const guardrailQueue: { user_id: string; ticker: string; type: string; message: string }[] = [];
+  const watchlistQueue: { user_id: string; ticker: string; type: string; message: string }[] = [];
+  try {
+    const { data: profilesRows } = await admin.from('profiles').select('id, max_position_weight, max_sector_weight, min_yield');
+    const thresholdsByUser = new Map((profilesRows || []).map((p: any) => [p.id, {
+      maxPositionWeight: Number(p.max_position_weight ?? DEFAULT_GUARDRAILS.maxPositionWeight),
+      maxSectorWeight: Number(p.max_sector_weight ?? DEFAULT_GUARDRAILS.maxSectorWeight),
+      minYield: Number(p.min_yield ?? DEFAULT_GUARDRAILS.minYield),
+    }]));
+    const priceByHoldingId = new Map(scenarioInputs.map((s) => [s.id, s.price]));
+    const byUserValue: Record<string, { total: number; items: { ticker: string; sector: string | null; value: number; yieldPct: number | null; paysDividends: boolean }[] }> = {};
+    for (const h of allHoldings || []) {
+      if (h.current_price === null || h.current_price === undefined) continue;
+      const rate = fxMap[h.current_price_currency || h.currency];
+      if (!rate) continue;
+      const value = Number(h.quantity) * Number(h.current_price) * rate;
+      if (!byUserValue[h.user_id]) byUserValue[h.user_id] = { total: 0, items: [] };
+      byUserValue[h.user_id].total += value;
+      const divs = divEventsByHolding.get((h as any).id);
+      const ttm = divs ? divs.events.reduce((s, e) => s + e.amount, 0) : 0;
+      const price = priceByHoldingId.get((h as any).id);
+      byUserValue[h.user_id].items.push({
+        ticker: h.ticker,
+        sector: (h as any).sector ?? null,
+        value,
+        yieldPct: price && price > 0 && ttm > 0 ? (ttm / price) * 100 : null,
+        paysDividends: (divs?.events.length ?? 0) > 0,
+      });
+    }
+    for (const [userId, data] of Object.entries(byUserValue)) {
+      if (data.total <= 0) continue;
+      guardrails_checked++;
+      const thresholds = thresholdsByUser.get(userId) ?? DEFAULT_GUARDRAILS;
+      const breaches = checkGuardrails(data.items.map((i) => ({ ...i, weightPct: (i.value / data.total) * 100 })), thresholds);
+      for (const b of breaches) {
+        guardrailQueue.push({ user_id: userId, ticker: b.ticker, type: 'guardrail', message: `Guardrail: ${b.message}` });
+      }
+    }
+  } catch (e) {
+    errors.push('guardrail: ' + String(e));
+  }
+  try {
+    const { data: watchRows } = await admin.from('watchlist').select('user_id, ticker');
+    for (const w of watchRows || []) {
+      watchlist_checked++;
+      try {
+        const { result } = await fetchYahoo(String(w.ticker).toLowerCase());
+        if (!result) continue;
+        const meta = result.meta || {};
+        const closes = (result.indicators?.quote?.[0]?.close ?? []) as (number | null)[];
+        let last: number | null = null;
+        let prev: number | null = null;
+        for (let i = closes.length - 1; i >= 0; i--) {
+          const c = closes[i];
+          if (c === null || c === undefined) continue;
+          if (last === null) { last = c; continue; }
+          prev = c;
+          break;
+        }
+        const low52 = meta.fiftyTwoWeekLow != null && Number(meta.fiftyTwoWeekLow) > 0 ? Number(meta.fiftyTwoWeekLow) : null;
+        if (last !== null && prev !== null && prev > 0 && Math.abs(last / prev - 1) >= 0.05) {
+          watchlistQueue.push({ user_id: w.user_id, ticker: w.ticker, type: 'watchlist', message: `Watchlist ${w.ticker}: ${last / prev - 1 >= 0 ? '+' : ''}${((last / prev - 1) * 100).toFixed(1)}% oggi (da ${prev.toFixed(2)} a ${last.toFixed(2)} ${meta.currency || ''})` });
+        } else if (last !== null && low52 !== null && last <= low52 * 1.05) {
+          watchlistQueue.push({ user_id: w.user_id, ticker: w.ticker, type: 'watchlist', message: `Watchlist ${w.ticker}: vicino al minimo a 52 settimane (${last.toFixed(2)} ${meta.currency || ''}, minimo ${low52.toFixed(2)})` });
+        }
+      } catch (e) {
+        errors.push('watchlist ' + w.ticker + ': ' + String(e));
+      }
+    }
+  } catch (e) {
+    errors.push('watchlist: ' + String(e));
+  }
+
   let alerts_created = 0;
   try {
     const todayStart = new Date(today + 'T00:00:00Z').toISOString();
@@ -362,6 +441,8 @@ export async function GET(req: Request) {
         });
       }
     }
+    for (const a of guardrailQueue) queue.push(a);
+    for (const a of watchlistQueue) queue.push(a);
     for (const a of queue) {
       const key = `${a.user_id}|${a.ticker}|${a.type}`;
       if (seen.has(key)) continue;
@@ -372,5 +453,5 @@ export async function GET(req: Request) {
     errors.push('avvisi: ' + String(e));
   }
 
-  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, alerts_created, errors });
+  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, alerts_created, guardrails_checked, watchlist_checked, errors });
 }
