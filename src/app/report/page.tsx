@@ -123,7 +123,7 @@ export default async function ReportPage() {
       <h2 className="section-title">Fondamentali</h2>
       {fundamentalsList.length === 0 ? <p>Nessun fondamentale.</p> : (
         <table className="mbb">
-          <thead><tr><th>Titolo</th><th className="num">Prezzo</th><th className="num">1 mese</th><th className="num">3 mesi</th><th className="num">Min 52s</th><th className="num">Max 52s</th><th className="num">Div. 12m</th><th className="num">Rendimento</th><th className="num">FCF</th><th className="num">EPS</th><th className="num">Debito</th><th className="num">Target consenso</th></tr></thead>
+          <thead><tr><th>Titolo</th><th className="num">Prezzo</th><th className="num">1 mese</th><th className="num">3 mesi</th><th className="num">Min 52s</th><th className="num">Max 52s</th><th className="num">Div. 12m</th><th className="num">Rendimento</th><th className="num">Cresc. div. 5a</th><th className="num">FCF</th><th className="num">EPS</th><th className="num">Debito</th><th className="num">Target consenso</th></tr></thead>
           <tbody>
             {fundamentalsList.map((x) => (
               <tr key={x.holding.id}>
@@ -135,6 +135,7 @@ export default async function ReportPage() {
                 <td className="num">{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
                 <td className="num">{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
                 <td className="num">{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
+                <td className="num">{x.f?.dividendGrowth5y != null ? formatPct(x.f.dividendGrowth5y) : 'n.d.'}</td>
                 <td className="num">{x.cd?.fcf != null ? formatMoney(Number(x.cd.fcf), 'EUR') : 'n.d.'}</td>
                 <td className="num">{x.cd?.eps ?? 'n.d.'}</td>
                 <td className="num">{x.cd?.total_debt != null ? formatMoney(Number(x.cd.total_debt), 'EUR') : 'n.d.'}</td>
