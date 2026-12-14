@@ -24,6 +24,8 @@ import BenchmarkForm from '@/components/BenchmarkForm';
 import ThesisForm from '@/components/ThesisForm';
 import ExportButton from '@/components/ExportButton';
 import MarkAlertsRead from '@/components/MarkAlertsRead';
+import TaxSection from '@/components/TaxSection';
+import { pirEligible } from '@/lib/tax';
 
 export default async function Dashboard({ searchParams }: { searchParams?: { add?: string; name?: string } }) {
   const addTicker = (searchParams?.add ?? '').trim().toUpperCase();
@@ -190,7 +192,26 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
     const diff = actual - Number(i.target);
     return { label: i.label, actual, target: Number(i.target), diff };
   }).filter((n) => Math.abs(n.diff) > 5);
-  const exportSections = [
+  // Fiscalità: stime in EUR (dividendi per anno, plusvalenze nette per anno,
+// zainetto delle minusvalenze degli ultimi 4 anni, ammissibilità PIR).
+const dividendsEurByYearList = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year, total })).sort((a, b) => b.year.localeCompare(a.year));
+const realizedEurByYearMap: Record<string, number> = {};
+for (const c of closedWithGain) {
+  const y = String(c.sell_date).slice(0, 4);
+  const eur = toEur(c.gain, c.currency);
+  if (eur != null) realizedEurByYearMap[y] = (realizedEurByYearMap[y] ?? 0) + eur;
+}
+const realizedEurByYearList = Object.entries(realizedEurByYearMap).map(([year, net]) => ({ year, net })).sort((a, b) => b.year.localeCompare(a.year));
+const fourYearsAgo = new Date(Date.now() - 4 * 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+let unusedLossesEur = 0;
+for (const c of closedWithGain) {
+  if (String(c.sell_date) < fourYearsAgo) continue;
+  const eur = toEur(c.gain, c.currency);
+  if (eur != null) unusedLossesEur += eur;
+}
+unusedLossesEur = Math.max(0, -unusedLossesEur);
+const pirRows = holdingsList.map((h) => ({ ticker: h.ticker, name: h.name ?? '', ...pirEligible(h.ticker) }));
+const exportSections = [
     { title: 'Posizioni', headers: ['Titolo', 'Nome', 'Quantita', 'Prezzo medio', 'Valuta', 'Prezzo attuale', 'Valore', 'Rendimento %'], rows: rows.map((r) => [r.ticker, r.name ?? '', r.quantity, r.average_price, r.currency, r.current_price ?? '', r.value ?? '', r.ret != null ? (r.ret * 100).toFixed(2) : '']) },
     { title: 'Scenari', headers: ['Titolo', 'Scenario', 'Prezzo target', 'Probabilita %', 'Fonte'], rows: scenariosList.map((s) => [holdingsList.find((h) => h.id === s.holding_id)?.ticker ?? '', s.scenario ?? '', s.target_price ?? '', s.probability != null ? (Number(s.probability) * 100).toFixed(0) : '', s.source ?? '']) },
     { title: 'Dividendi', headers: ['Titolo', 'Importo', 'Valuta', 'Data pagamento'], rows: dividendsList.map((d) => [holdingsList.find((h) => h.id === d.holding_id)?.ticker ?? '', d.amount ?? '', d.currency ?? '', d.payment_date ?? '']) },
@@ -389,8 +410,8 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
             <table className="mbb">
               <thead><tr><th>Data stimata</th><th>Titolo</th><th className="num">Importo atteso</th><th>Valuta</th></tr></thead>
               <tbody>
-                {dividendCalendar.map((e, i) => (
-                  <tr key={`${e.ticker}-${e.date}-${i}`}><td>{new Date(e.date).toLocaleDateString('it-IT')}</td><td><strong>{e.ticker}</strong></td><td className="num">{formatMoney(e.amount, e.currency)}</td><td>{e.currency}</td></tr>
+          {dividendCalendar.map((e, i) => (
+              <tr key={`${e.ticker}-${e.date}-${i}`}><td>{new Date(e.date).toLocaleDateString('it-IT')}</td><td><strong>{e.ticker}</strong></td><td className="num">{formatMoney(e.amount, e.currency)}</td><td>{e.currency}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -410,6 +431,11 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
           </tbody>
         </table>
       </section>
+      <section>
+        <h2 className="section-title">Fiscalità</h2>
+        <TaxSection dividendsByYear={dividendsEurByYearList} realizedByYear={realizedEurByYearList} unusedLossesEur={unusedLossesEur} pirRows={pirRows} portfolioValueEur={hasVerifiedPrice ? totalValue : 0} />
+      </section>
+
       <section>
         <h2 className="section-title">Notizie finanziarie</h2>
         {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : newsList.slice(0, 10).map((n) => (
