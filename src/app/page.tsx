@@ -77,7 +77,7 @@ export default async function Dashboard() {
   const rows = holdingsList.map((h: any) => {
     const dividendsForHolding = (dividends ?? []).filter((d: any) => d.holding_id === h.id);
     const dividendsReceived = dividendsForHolding.reduce((s: number, d: any) => s + Number(d.amount ?? 0), 0);
-    const calc = { quantity: h.quantity, averagePrice: h.average_price, currentPrice: h.current_price ?? null, dividendsReceived };
+    const calc = { ticker: h.ticker, quantity: h.quantity, averagePrice: h.average_price, currency: h.currency, currentPrice: h.current_price ?? null, dividendsReceived };
     const cost = holdingCost(calc);
     const value = holdingValue(calc);
     const ret = holdingReturnPct(calc);
