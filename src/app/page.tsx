@@ -186,11 +186,25 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Bilanci caricati</h2>
-        <table>
-          <thead><tr><th>File</th><th>Anno</th><th>Ticker</th><th>Caricato il</th></tr></thead>
-          <tbody>{(documents ?? []).map((b: any) => (<tr key={b.id}><td><a href={b.file_url} target="_blank" rel="noreferrer">{b.file_name}</a></td><td>{b.year}</td><td>{b.ticker}</td><td>{new Date(b.created_at).toLocaleDateString('it-IT')}</td></tr>))}</tbody>
-        </table>
-        <UploadBilancio />
+        {(documents ?? []).length === 0 && <p>Nessun bilancio caricato ancora.</p>}
+        {(documents ?? []).length > 0 && (
+          <table>
+            <thead><tr><th>File</th><th>Ticker</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Caricato il</th></tr></thead>
+            <tbody>
+              {(documents ?? []).map((b: any) => (
+                <tr key={b.id}>
+                  <td>{b.file_name}</td>
+                  <td>{b.ticker}</td>
+                  <td>{b.extracted_fcf ?? 'n.d.'}</td>
+                  <td>{b.extracted_eps ?? 'n.d.'}</td>
+                  <td>{b.extracted_debt ?? 'n.d.'}</td>
+                  <td>{b.uploaded_at ? new Date(b.uploaded_at).toLocaleDateString('it-IT') : '—'}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><UploadBilancio holdingId={h.id} ticker={h.ticker} /></div>)}
         <p>Per caricare un bilancio vai alla pagina <Link href="/bilanci">Bilanci</Link>.</p>
       </section>
       <section>
