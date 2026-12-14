@@ -1,4 +1,4 @@
-type AllocationItem = { label: string; value: number };
+type AllocationItem = { label: string; value: number; target?: number | null };
 
 function formatEur(value: number) {
   return new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR' }).format(value);
@@ -20,10 +20,11 @@ export default function AllocationChart({ items }: { items: AllocationItem[] }) 
             </div>
             <span style={{ minWidth: 110, textAlign: 'right' }}>{formatEur(item.value)}</span>
             <span style={{ minWidth: 52, textAlign: 'right', color: '#0b2a4a' }}>{pct.toFixed(1)}%</span>
+            <span style={{ minWidth: 90, textAlign: 'right', color: '#6b7684' }}>{item.target != null ? `obiettivo ${Number(item.target).toFixed(0)}%` : ''}</span>
           </div>
         );
       })}
-      <p className="note">Totale: {formatEur(total)} · quote sul valore attuale verificato, in euro.</p>
+      <p className="note">Totale: {formatEur(total)} · quote sul valore attuale verificato, in euro. L'obiettivo di allocazione si imposta con "Modifica" in Posizioni.</p>
     </div>
   );
 }
