@@ -1,0 +1,51 @@
+'use client';
+import { useState } from 'react';
+import { createClient } from '@/lib/supabase/client';
+
+type Holding = { id: string; ticker: string; quantity: number; average_price: number };
+
+export default function HoldingActions({ holding }: { holding: Holding }) {
+  const [editing, setEditing] = useState(false);
+  const [quantity, setQuantity] = useState(String(holding.quantity));
+  const [averagePrice, setAveragePrice] = useState(String(holding.average_price));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  async function onSave() {
+    setBusy(true);
+    setError('');
+    const supabase = createClient();
+    const { error } = await supabase.from('holdings').update({ quantity: Number(quantity), average_price: Number(averagePrice) }).eq('id', holding.id);
+    if (error) { setError(error.message); setBusy(false); return; }
+    window.location.reload();
+  }
+
+  async function onDelete() {
+    if (!window.confirm(`Eliminare la posizione ${holding.ticker}? Verranno eliminati anche dividendi e scenari collegati.`)) return;
+    setBusy(true);
+    setError('');
+    const supabase = createClient();
+    const { error } = await supabase.from('holdings').delete().eq('id', holding.id);
+    if (error) { setError(error.message); setBusy(false); return; }
+    window.location.reload();
+  }
+
+  if (editing) {
+    return (
+      <span>
+        <label>Quantita <input type="number" step="any" value={quantity} onChange={(e) => setQuantity(e.target.value)} /></label>{' '}
+        <label>Prezzo medio <input type="number" step="any" value={averagePrice} onChange={(e) => setAveragePrice(e.target.value)} /></label>{' '}
+        <button type="button" onClick={onSave} disabled={busy}>Salva</button>{' '}
+        <button type="button" onClick={() => setEditing(false)}>Annulla</button>
+        {error ? <span style={{ color: 'red' }}>{error}</span> : null}
+      </span>
+    );
+  }
+  return (
+    <span>
+      <button type="button" onClick={() => setEditing(true)}>Modifica</button>{' '}
+      <button type="button" onClick={onDelete} disabled={busy}>Elimina</button>
+      {error ? <span style={{ color: 'red' }}>{error}</span> : null}
+    </span>
+  );
+}
