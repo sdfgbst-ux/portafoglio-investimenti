@@ -204,6 +204,7 @@ export default async function Dashboard() {
             </tbody>
           </table>
         )}
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><UploadBilancio holdingId={h.id} ticker={h.ticker} /></div>))}
         <p>Per caricare un bilancio vai alla pagina <Link href="/bilanci">Bilanci</Link>.</p>
       </section>
       <section>
