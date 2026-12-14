@@ -26,6 +26,10 @@ import ExportButton from '@/components/ExportButton';
 import MarkAlertsRead from '@/components/MarkAlertsRead';
 import TaxSection from '@/components/TaxSection';
 import { pirEligible } from '@/lib/tax';
+import GuardrailsForm from '@/components/GuardrailsForm';
+import GoalForm from '@/components/GoalForm';
+import { checkGuardrails, DEFAULT_GUARDRAILS } from '@/lib/guardrails';
+import { computeGoal } from '@/lib/goals';
 
 export default async function Dashboard({ searchParams }: { searchParams?: { add?: string; name?: string } }) {
   const addTicker = (searchParams?.add ?? '').trim().toUpperCase();
@@ -141,12 +145,15 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
   }
   const hasVerifiedPrice = rows.some((r) => r.value != null);
   const totalRet = hasVerifiedPrice && totalCost > 0 ? (totalValue + totalDivs - totalCost) / totalCost : null;
-  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; try { const benchRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(benchmarkSymbol)}?range=3mo&interval=1d`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0, target: (r as any).target_allocation ?? null })).filter((item) => item.value > 0);
+  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; try { const benchRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(benchmarkSymbol)}?range=3mo&interval=1d`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0, target: (r as any).target_allocation ?? null, sector: (r as any).sector ?? null })).filter((item) => item.value > 0);
   const { data: watchlistRows } = await supabase.from('watchlist').select('*').eq('user_id', user.id).order('ticker');
   const watchlistList = watchlistRows ?? [];
   const { data: alertRows } = await supabase.from('alerts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(10);
   const alertsList = alertRows ?? [];
   const unreadAlerts = alertsList.filter((a) => !a.is_read).length;
+// Obiettivi di risparmio dell'utente.
+const { data: goalsRows } = await supabase.from('goals').select('*').eq('user_id', user.id).order('created_at');
+const goalsList = goalsRows ?? [];
   const fundamentalsList = await Promise.all(holdingsList.map(async (holding) => ({ holding, f: await fetchFundamentals(holding.ticker), cd: companyDataList.find((c) => c.ticker === holding.ticker) })));
   const valueEurByHoldingId = new Map(rows.map((r) => [r.id, r.value != null ? (toEur(r.value, r.current_price_currency ?? r.currency) ?? 0) : 0]));
   const weightedYieldNum = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendYield != null ? x.f.dividendYield * (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
@@ -192,6 +199,44 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
     const diff = actual - Number(i.target);
     return { label: i.label, actual, target: Number(i.target), diff };
   }).filter((n) => Math.abs(n.diff) > 5);
+// Piano di ribilanciamento con importi: quanto comprare o vendere per tornare all'obiettivo.
+const rebalancePlan = allocationItems.filter((i) => i.target != null && totalAlloc > 0).map((i) => {
+  const actual = (i.value / totalAlloc) * 100;
+  const desired = (Number(i.target) / 100) * totalAlloc;
+  const delta = desired - i.value;
+  return { label: i.label, actual, target: Number(i.target), delta };
+}).filter((p) => Math.abs(p.delta) >= 100 && Math.abs(p.actual - p.target) > 1);
+// Guardrail di costruzione: soglie dell'utente (predefinite 25% / 40% / 2%).
+const guardrailThresholds = {
+  maxPositionWeight: Number((profile as any)?.max_position_weight ?? DEFAULT_GUARDRAILS.maxPositionWeight),
+  maxSectorWeight: Number((profile as any)?.max_sector_weight ?? DEFAULT_GUARDRAILS.maxSectorWeight),
+  minYield: Number((profile as any)?.min_yield ?? DEFAULT_GUARDRAILS.minYield),
+};
+const guardrailBreaches = checkGuardrails(
+  allocationItems.map((i) => {
+    const f = fundamentalsList.find((x) => x.holding.ticker === i.label)?.f;
+    return {
+      ticker: i.label,
+      weightPct: totalAlloc > 0 ? (i.value / totalAlloc) * 100 : 0,
+      sector: i.sector,
+      yieldPct: f?.dividendYield != null ? f.dividendYield * 100 : null,
+      paysDividends: (f?.dividendEvents?.length ?? 0) > 0,
+    };
+  }),
+  guardrailThresholds,
+);
+// Obiettivi: versamento mensile richiesto per ciascuno.
+const goalCalcs = goalsList.map((g) => ({
+  goal: g,
+  calc: computeGoal({
+    type: g.type as 'valore' | 'dividendo',
+    targetValue: Number(g.target_value),
+    targetDate: g.target_date ?? null,
+    currentValue: hasVerifiedPrice ? totalValue : 0,
+    currentAnnualDividends: ttmDivEur,
+    weightedYield,
+  }),
+}));
   // Fiscalità: stime in EUR (dividendi per anno, plusvalenze nette per anno,
 // zainetto delle minusvalenze degli ultimi 4 anni, ammissibilità PIR).
 const dividendsEurByYearList = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year, total })).sort((a, b) => b.year.localeCompare(a.year));
@@ -286,7 +331,7 @@ const exportSections = [
               <div className="kpi"><div className="label">{benchmarkLabel} (90 gg)</div><div className="value">{benchRet != null ? formatPct(benchRet) : 'n.d.'}</div></div>
             </div>
             <table className="mbb">
-              <thead><tr><th>Titolo</th><th>Prezzo</th><th>1 mese</th><th>3 mesi</th><th>Min 52s</th><th>Max 52s</th><th>Div. 12m</th><th>Rendimento</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Target consenso</th></tr></thead>
+              <thead><tr><th>Titolo</th><th>Prezzo</th><th>1 mese</th><th>3 mesi</th><th>Min 52s</th><th>Max 52s</th><th>Div. 12m</th><th>Rendimento</th><th>Cresc. div. 5a</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Target consenso</th></tr></thead>
               <tbody>
                 {fundamentalsList.map((x) => (
                   <tr key={x.holding.id}>
@@ -298,6 +343,7 @@ const exportSections = [
                     <td>{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
                     <td>{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
                     <td>{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
+                    <td>{x.f?.dividendGrowth5y != null ? formatPct(x.f.dividendGrowth5y) : 'n.d.'}</td>
                     <td>{x.cd?.fcf != null ? formatMoney(Number(x.cd.fcf), 'EUR') : 'n.d.'}</td>
                     <td>{x.cd?.eps ?? 'n.d.'}</td>
                     <td>{x.cd?.total_debt != null ? formatMoney(Number(x.cd.total_debt), 'EUR') : 'n.d.'}</td>
@@ -358,6 +404,26 @@ const exportSections = [
           </table>
         )}
         {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}
+        {rebalancePlan.length > 0 && (
+          <>
+            <h3>Piano di ribilanciamento</h3>
+            <table className="mbb">
+              <thead><tr><th>Titolo</th><th className="num">Attuale</th><th className="num">Obiettivo</th><th>Azione</th><th className="num">Importo</th></tr></thead>
+              <tbody>
+                {rebalancePlan.map((p) => (
+                  <tr key={p.label}>
+                    <td><strong>{p.label}</strong></td>
+                    <td className="num">{p.actual.toFixed(1)}%</td>
+                    <td className="num">{p.target.toFixed(0)}%</td>
+                    <td>{p.delta > 0 ? 'Compra' : 'Vendi'}</td>
+                    <td className="num">{formatMoney(Math.abs(p.delta), 'EUR')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="small">Per tornare agli obiettivi di allocazione, con importi in euro. Vengono mostrate solo le operazioni sopra i 100 € e oltre 1 punto percentuale di distanza.</p>
+          </>
+        )}
         {rebalanceNotes.length > 0 && (
           <p className="small"><strong>Ribilanciamento:</strong> {rebalanceNotes.map((n) => `${n.label} è al ${n.actual.toFixed(1)}% contro un obiettivo del ${n.target.toFixed(0)}% (${n.diff >= 0 ? '+' : ''}${n.diff.toFixed(1)} punti)`).join('; ')}.</p>
         )}
@@ -436,6 +502,45 @@ const exportSections = [
         <TaxSection dividendsByYear={dividendsEurByYearList} realizedByYear={realizedEurByYearList} unusedLossesEur={unusedLossesEur} pirRows={pirRows} portfolioValueEur={hasVerifiedPrice ? totalValue : 0} />
       </section>
 
+      <section>
+        <h2 className="section-title">Guardrail di costruzione</h2>
+        {guardrailBreaches.length === 0 ? (
+          <p className="small">Tutti i guardrail rispettati: nessuna posizione oltre il {guardrailThresholds.maxPositionWeight}% del portafoglio, nessun settore oltre il {guardrailThresholds.maxSectorWeight}%, nessun titolo che paga dividendi sotto il rendimento minimo del {guardrailThresholds.minYield}%. Il controllo gira ogni mattina alle 07:25 e segnala i superamenti negli Avvisi.</p>
+        ) : (
+          <ul>
+            {guardrailBreaches.map((b, i) => (
+              <li key={`${b.kind}-${b.ticker}-${i}`}>{b.message}</li>
+            ))}
+          </ul>
+        )}
+        <GuardrailsForm current={guardrailThresholds} />
+        <p className="small">Il settore di ogni posizione si imposta con "Modifica" in Posizioni (es. Banche, Energia, Beni di consumo). Senza settore, il guardrail per settore ignora la posizione.</p>
+      </section>
+      <section>
+        <h2 className="section-title">Obiettivi</h2>
+        {goalCalcs.length === 0 ? (
+          <p className="small">Nessun obiettivo: crea il primo qui sotto, per esempio un valore del portafoglio o un dividendo annuo da raggiungere entro una data.</p>
+        ) : (
+          <table className="mbb">
+            <thead><tr><th>Obiettivo</th><th className="num">Target</th><th>Scadenza</th><th className="num">Ora</th><th className="num">Versamento mensile</th><th className="num">Avanzamento</th><th></th></tr></thead>
+            <tbody>
+              {goalCalcs.map((x) => (
+                <tr key={x.goal.id}>
+                  <td>{x.goal.type === 'valore' ? 'Valore del portafoglio' : 'Dividendo annuo'}</td>
+                  <td className="num">{formatMoney(Number(x.goal.target_value), 'EUR')}</td>
+                  <td>{x.goal.target_date ? new Date(x.goal.target_date).toLocaleDateString('it-IT') : '—'}</td>
+                  <td className="num">{x.goal.type === 'valore' ? formatMoney(hasVerifiedPrice ? totalValue : 0, 'EUR') : formatMoney(ttmDivEur, 'EUR')}</td>
+                  <td className="num">{x.calc.monthly != null ? formatMoney(x.calc.monthly, 'EUR') : 'n.d.'}</td>
+                  <td className="num">{x.calc.progress != null ? formatPct(x.calc.progress) : '—'}</td>
+                  <td><DeleteButton table="goals" id={x.goal.id} label="obiettivo" /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        {goalCalcs.length > 0 && <p className="small">{goalCalcs.map((x) => x.calc.note).join(' ')}</p>}
+        <GoalForm />
+      </section>
       <section>
         <h2 className="section-title">Notizie finanziarie</h2>
         {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : newsList.slice(0, 10).map((n) => (
