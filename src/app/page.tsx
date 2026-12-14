@@ -44,7 +44,7 @@ export default async function Dashboard() {
   const tickers = [...new Set(holdingsList.map((h) => h.ticker))];
   const { data: companyData } = await supabase.from('company_data').select('*').eq('user_id', user.id).in('ticker', tickers);
   const companyDataList = companyData ?? [];
-  const { data: newsItems } = await supabase.from('news_items').select('*').eq('user_id', user.id).in('ticker', tickers).order('published_at', { ascending: false });
+  const { data: newsItems } = await supabase.from('news_items').select('*').in('ticker', tickers).order('published_at', { ascending: false });
   const newsList = newsItems ?? [];
   const dividendsByYear: Record<string, Record<string, { total: number; count: number; currency: string }>> = {};
   for (const d of dividendsList) {
