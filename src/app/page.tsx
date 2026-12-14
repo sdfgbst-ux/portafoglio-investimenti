@@ -186,6 +186,7 @@ export default async function Dashboard() {
       </section>
       <section>
         <h2>Bilanci caricati</h2>
+        {(documents ?? []).length === 0 && <p>Nessun bilancio caricato ancora.</p>}
         {(documents ?? []).length > 0 && (
           <table>
             <thead><tr><th>File</th><th>Ticker</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Caricato il</th></tr></thead>
