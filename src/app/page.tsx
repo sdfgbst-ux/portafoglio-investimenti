@@ -346,7 +346,7 @@ export default async function Dashboard() {
           );
         })}
       </details>
-      <p className="small">Fonti gratuite: Yahoo Finance per i prezzi, Frankfurter (BCE) per i cambi, Google News RSS per le notizie. Nessun servizio a pagamento.</p>
+            <p className="small">Automatico ogni mattina alle 07:25: prezzi (Yahoo Finance), cambi (Frankfurter/BCE), notizie finanziarie (Google News), dividendi rilevati, scenari da range 52 settimane e snapshot giornalieri. Restano manuali: le posizioni, i bilanci caricati e i dati compagnia (FCF, EPS, debito, target consenso) non disponibili gratis online. Nessun servizio a pagamento.</p>
     </main>
   );
 }
