@@ -14,6 +14,7 @@ import HoldingActions from '@/components/HoldingActions';
 import DeleteButton from '@/components/DeleteButton';
 import CompanyDataForm from '@/components/CompanyDataForm';
 import RefreshButton from '@/components/RefreshButton';
+import Chart from '@/components/Chart';
 
 export default async function Dashboard() {
   const supabase = await createClient();
@@ -26,6 +27,7 @@ export default async function Dashboard() {
     const reread = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
     profile = reread.data;
   }
+  const isAdmin = profile?.role === 'admin';
   const { data: holdings } = await supabase.from('holdings').select('*').eq('user_id', user.id).order('ticker');
   const { data: dividends } = await supabase.from('dividends').select('*').eq('user_id', user.id).order('payment_date', { ascending: false });
   const { data: scenarios } = await supabase.from('scenarios').select('*').eq('user_id', user.id);
@@ -34,189 +36,312 @@ export default async function Dashboard() {
   const { data: documents } = await supabase.from('documents').select('*').eq('user_id', user.id).order('uploaded_at', { ascending: false });
   const { data: closedHoldings } = await supabase.from('closed_holdings').select('*').eq('user_id', user.id).order('sell_date', { ascending: false });
   const holdingsList = holdings ?? [];
-  const tickers = holdingsList.map((h: any) => h.ticker);
-  let companyData: any[] = [];
-  let newsItems: any[] = [];
-  if (tickers.length > 0) {
-    const { data: cd } = await supabase.from('company_data').select('*').in('ticker', tickers);
-    companyData = cd ?? [];
-    const { data: news } = await supabase.from('news_items').select('*').in('ticker', tickers).order('published_at', { ascending: false });
-    newsItems = news ?? [];
+  const dividendsList = dividends ?? [];
+  const scenariosList = scenarios ?? [];
+  const snapshotsList = snapshots ?? [];
+  const documentsList = documents ?? [];
+  const closedList = closedHoldings ?? [];
+  const tickers = [...new Set(holdingsList.map((h) => h.ticker))];
+  const { data: companyData } = await supabase.from('company_data').select('*').eq('user_id', user.id).in('ticker', tickers);
+  const companyDataList = companyData ?? [];
+  const { data: newsItems } = await supabase.from('news_items').select('*').eq('user_id', user.id).in('ticker', tickers).order('published_at', { ascending: false });
+  const newsList = newsItems ?? [];
+  const dividendsByYear: Record<string, Record<string, { total: number; count: number; currency: string }>> = {};
+  for (const d of dividendsList) {
+    const year = String(d.payment_date).slice(0, 4);
+    const currency = d.currency ?? 'EUR';
+    if (!dividendsByYear[year]) dividendsByYear[year] = {};
+    if (!dividendsByYear[year][currency]) dividendsByYear[year][currency] = { total: 0, count: 0, currency };
+    dividendsByYear[year][currency].total += Number(d.amount ?? 0);
+    dividendsByYear[year][currency].count += 1;
   }
-  const dividendsByYear: Record<string, { year: number; currency: string; total: number; count: number }> = {};
-  for (const d of dividends ?? []) {
-    const year = new Date(d.payment_date).getFullYear();
-    const key = `${year}-${d.currency}`;
-    if (!dividendsByYear[key]) dividendsByYear[key] = { year, currency: d.currency, total: 0, count: 0 };
-    dividendsByYear[key].total += Number(d.amount ?? 0);
-    dividendsByYear[key].count += 1;
-  }
-  const dividendsByYearList = Object.values(dividendsByYear).sort((a, b) => b.year - a.year);
-  const closedWithGain = (closedHoldings ?? []).map((c: any) => ({ ...c, gain: c.quantity * c.sell_price - c.quantity * c.average_price, ret: c.average_price ? (c.sell_price - c.average_price) / c.average_price : null }));
-  const realizedByYear: Record<string, { year: number; currency: string; gain: number; count: number }> = {};
+  const closedWithGain = closedList.map((c) => ({
+    ...c,
+    gain: (Number(c.sell_price) - Number(c.average_price)) * Number(c.quantity) + Number(c.dividends_received ?? 0),
+    ret: c.average_price ? (Number(c.sell_price) - Number(c.average_price)) / Number(c.average_price) : null,
+  }));
+  const realizedByYear: Record<string, Record<string, number>> = {};
   for (const c of closedWithGain) {
-    const year = new Date(c.sell_date).getFullYear();
-    const key = `${year}-${c.currency}`;
-    if (!realizedByYear[key]) realizedByYear[key] = { year, currency: c.currency, gain: 0, count: 0 };
-    realizedByYear[key].gain += c.gain;
-    realizedByYear[key].count += 1;
+    const year = String(c.sell_date).slice(0, 4);
+    const currency = c.currency ?? 'EUR';
+    if (!realizedByYear[year]) realizedByYear[year] = {};
+    realizedByYear[year][currency] = (realizedByYear[year][currency] ?? 0) + c.gain;
   }
-  const realizedByYearList = Object.values(realizedByYear).sort((a, b) => b.year - a.year);
-  const snapshotByYear: Record<number, { year: number; first: number; last: number }> = {};
-  for (const s of snapshots ?? []) {
-    const year = new Date(s.snapshot_date).getFullYear();
-    if (!snapshotByYear[year]) snapshotByYear[year] = { year, first: Number(s.total_value_eur), last: Number(s.total_value_eur) };
-    snapshotByYear[year].last = Number(s.total_value_eur);
+  const snapshotByYear: Record<string, { start: number; end: number }> = {};
+  for (const s of snapshotsList) {
+    const year = String(s.snapshot_date).slice(0, 4);
+    const value = Number(s.total_value_eur);
+    if (!snapshotByYear[year]) snapshotByYear[year] = { start: value, end: value };
+    snapshotByYear[year].end = value;
   }
-  const yearlyReturn = Object.values(snapshotByYear).sort((a, b) => a.year - b.year).map((s) => {
-    const divs = (dividends ?? []).filter((d: any) => new Date(d.payment_date).getFullYear() === s.year).reduce((sum: number, d: any) => sum + Number(d.amount ?? 0), 0);
-    return { ...s, dividends: divs, ret: s.first > 0 ? (s.last + divs - s.first) / s.first : null };
-  });
-  const holdingTickerById: Record<string, string> = {};
-  for (const h of holdingsList) holdingTickerById[h.id] = h.ticker;
-  const rows = holdingsList.map((h: any) => {
-    const dividendsForHolding = (dividends ?? []).filter((d: any) => d.holding_id === h.id);
-    const dividendsReceived = dividendsForHolding.reduce((s: number, d: any) => s + Number(d.amount ?? 0), 0);
-    const calc = { ticker: h.ticker, quantity: h.quantity, averagePrice: h.average_price, currency: h.currency, currentPrice: h.current_price ?? null, dividendsReceived };
+  const { data: fxRows } = await supabase.from('fx_rates').select('*').order('as_of', { ascending: false });
+  const fxMap: Record<string, number> = { EUR: 1 };
+  for (const row of fxRows ?? []) {
+    if (!(row.base_currency in fxMap)) fxMap[row.base_currency] = Number(row.rate);
+  }
+  function toEur(amount: number, currency: string): number | null {
+    const rate = fxMap[currency];
+    if (rate == null) return null;
+    return amount * rate;
+  }
+  const yearlyReturn = Object.entries(snapshotByYear).map(([year, { start, end }]) => {
+    const divs = dividendsByYear[year] ? Object.values(dividendsByYear[year]).reduce((sum, cur) => sum + (toEur(cur.total, cur.currency) ?? 0), 0) : 0;
+    const ret = start > 0 ? (end + divs - start) / start : null;
+    return { year, startValue: start, endValue: end, dividends: divs, ret };
+  }).sort((a, b) => b.year.localeCompare(a.year));
+  const companyDocsByHolding: Record<string, typeof documentsList> = {};
+  for (const d of documentsList) {
+    if (!companyDocsByHolding[d.ticker]) companyDocsByHolding[d.ticker] = [];
+    companyDocsByHolding[d.ticker].push(d);
+  }
+  const companyDataByHolding: Record<string, typeof companyDataList> = {};
+  for (const c of companyDataList) {
+    if (!companyDataByHolding[c.ticker]) companyDataByHolding[c.ticker] = [];
+    companyDataByHolding[c.ticker].push(c);
+  }
+  const rows = holdingsList.map((h) => {
+    const dividendsForHolding = dividendsList.filter((d) => d.holding_id === h.id);
+    const dividendsReceived = dividendsForHolding.reduce((sum, d) => sum + Number(d.amount ?? 0), 0);
+    const calc = { ticker: h.ticker, quantity: Number(h.quantity), averagePrice: Number(h.average_price), currency: h.currency, currentPrice: h.current_price != null ? Number(h.current_price) : null, dividendsReceived };
     const cost = holdingCost(calc);
     const value = holdingValue(calc);
     const ret = holdingReturnPct(calc);
-    return { ...h, cost, value, ret, divs: dividendsReceived };
+    return { ...h, cost, value, ret, dividendsReceived };
   });
-  // Totali in EUR con i cambi da fx_rates (EUR = 1, cambio piu recente per valuta).
-  const { data: fxRows } = await supabase.from('fx_rates').select('base_currency, rate, as_of').order('as_of', { ascending: false });
-  const fxMap: Record<string, number> = { EUR: 1 };
-  for (const row of fxRows || []) {
-    if (!(row.base_currency in fxMap)) fxMap[row.base_currency] = Number(row.rate);
-  }
-  function toEur(amount: number, currency: string) {
-    const rate = fxMap[currency];
-    if (rate === undefined) return null;
-    return amount * rate;
-  }
   let totalCost = 0;
   let totalValue = 0;
   let totalDivs = 0;
   let totalsPartial = false;
-  const hasVerifiedPrice = rows.some((r: any) => r.value !== null);
   for (const r of rows) {
     const costEur = toEur(r.cost, r.currency);
-    if (costEur === null) totalsPartial = true;
-    else totalCost += costEur;
-    if (r.value !== null) {
+    if (costEur == null) totalsPartial = true; else totalCost += costEur;
+    if (r.value != null) {
       const valueEur = toEur(r.value, r.current_price_currency ?? r.currency);
-      if (valueEur === null) totalsPartial = true;
-      else totalValue += valueEur;
+      if (valueEur == null) totalsPartial = true; else totalValue += valueEur;
     }
   }
-  for (const d of dividends ?? []) {
+  for (const d of dividendsList) {
     const divEur = toEur(Number(d.amount ?? 0), d.currency);
-    if (divEur === null) totalsPartial = true;
-    else totalDivs += divEur;
+    if (divEur == null) totalsPartial = true; else totalDivs += divEur;
   }
+  const hasVerifiedPrice = rows.some((r) => r.value != null);
   const totalRet = hasVerifiedPrice && totalCost > 0 ? (totalValue + totalDivs - totalCost) / totalCost : null;
-  const chartData = (snapshots ?? []).map((s: any) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) }));
-  const chartMin = chartData.length ? Math.min(...chartData.map((p: any) => p.value)) : 0;
-  const chartMax = chartData.length ? Math.max(...chartData.map((p: any) => p.value)) : 0;
-  const chartRange = chartMax - chartMin || 1;
-  const chartPoints = chartData.map((p: any, i: number) => { const x = chartData.length > 1 ? (i / (chartData.length - 1)) * 100 : 50; const y = 100 - ((p.value - chartMin) / chartRange) * 100; return { x, y }; });
+  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) }));
   return (
-    <main>
-      <h1>Portafoglio investimenti</h1>
-      <p>Benvenuto {user.email} — Ruolo: {profile?.role ?? 'user'}</p>
-      {profile?.role === 'admin' ? <p><Link href="/admin">Vai al pannello admin</Link></p> : null}
-      <SignOutButton />
+    <main className="container">
+      <h1>Il mio portafoglio</h1>
+      <p className="subtitle">
+        {user.email}{' '}
+        {isAdmin && (<>· Amministratore · <Link href="/admin">Amministrazione</Link></>)}{' '}
+        <SignOutButton />
+      </p>
+      <p className="headline">
+        {hasVerifiedPrice && totalRet != null
+          ? `Il portafoglio vale ${formatMoney(totalValue, 'EUR')}, ${totalRet >= 0 ? '+' : ''}${formatPct(totalRet)} sul costo`
+          : 'Nessun prezzo verificato: aggiorna i prezzi per vedere il valore'}
+      </p>
+      <div className="kpi-grid">
+        <div className="kpi"><div className="label">Valore totale</div><div className="value">{formatMoney(totalValue, 'EUR')}</div></div>
+        <div className="kpi"><div className="label">Costo totale</div><div className="value">{formatMoney(totalCost, 'EUR')}</div></div>
+        <div className="kpi"><div className="label">Rendimento</div><div className={totalRet != null && totalRet >= 0 ? 'value pos' : totalRet != null ? 'value neg' : 'value'}>{totalRet != null ? formatPct(totalRet) : '—'}</div></div>
+        <div className="kpi"><div className="label">Dividendi incassati</div><div className="value">{formatMoney(totalDivs, 'EUR')}</div></div>
+      </div>
+      {totalsPartial && <p className="small">Alcuni totali sono parziali: manca un cambio per una valuta.</p>}
+      <RefreshButton />
+      <p className="small">Prezzi: Yahoo Finance. Cambi: Frankfurter (BCE). Notizie: Google News RSS.</p>
       <section>
-        <h2>Riepilogo</h2>
-        <p>Valore totale: {hasVerifiedPrice ? formatMoney(totalValue, 'EUR') : 'n.d. (nessun prezzo attuale)'}</p>
-        <p>Costo totale: {formatMoney(totalCost, 'EUR')}</p>
-        <p>Rendimento totale: {totalRet === null ? 'n.d.' : formatPct(totalRet)}</p>
-        <p>Dividendi incassati: {formatMoney(totalDivs, 'EUR')}</p>
-        <p><RefreshButton /></p>
-        <p>Prezzi da Yahoo Finance, cambi da Frankfurter (BCE); aggiornamento automatico ogni giorno alle 07:25.</p>
-        {totalsPartial ? <p>Nota: alcuni totali sono parziali perché manca il cambio per una valuta.</p> : null}
+        <h2 className="section-title">Andamento</h2>
+        {chartData.length > 0 ? <Chart data={chartData} /> : <p>Ancora nessuno snapshot: lo snapshot arriva ogni mattina alle 07:25 oppure con &quot;Aggiorna prezzi adesso&quot;.</p>}
+        <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90)</p>
       </section>
       <section>
-        <h2>Andamento</h2>
-        {chartData.length === 0 ? <p>Nessuno snapshot ancora.</p> : <svg width="100%" height="180" viewBox="0 0 100 100" preserveAspectRatio="none"><polyline fill="none" stroke="black" strokeWidth="1" points={chartPoints.map((p: any) => `${p.x},${p.y}`).join(' ')} /></svg>}
-        <table>
-          <thead><tr><th>Data</th><th>Valore totale</th></tr></thead>
-          <tbody>{(snapshots ?? []).map((s: any) => (<tr key={s.id}><td>{s.snapshot_date}</td><td>{formatMoney(Number(s.total_value_eur), 'EUR')}</td></tr>))}</tbody>
+        <h2 className="section-title">Posizioni</h2>
+        {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : (
+          <table className="mbb">
+            <thead><tr><th>Titolo</th><th className="num">Qtà</th><th className="num">Prezzo medio</th><th className="num">Attuale</th><th className="num">Valore</th><th className="num">Rend.</th><th>Azioni</th></tr></thead>
+            <tbody>
+              {rows.map((r) => (
+                <tr key={r.id}>
+                  <td><strong>{r.ticker}</strong><br /><span className="small">{r.name}</span>{currencyMismatch(r.currency, r.current_price_currency ?? r.currency) ? <><br /><span className="small">Valuta del prezzo diversa dalla valuta della posizione.</span></> : null}</td>
+                  <td className="num">{r.quantity}</td>
+                  <td className="num">{formatMoney(r.average_price, r.currency)}</td>
+                  <td className="num">{r.value != null ? formatMoney(r.current_price, r.current_price_currency ?? r.currency) : '—'}</td>
+                  <td className="num">{r.value != null ? formatMoney(r.value, r.currency) : '—'}</td>
+                  <td className={r.ret != null && r.ret >= 0 ? 'num pos' : 'num neg'}>{r.ret != null ? formatPct(r.ret) : '—'}</td>
+                  <td><HoldingActions holding={r} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <details className="secondary">
+          <summary>Aggiungi posizione</summary>
+          <HoldingForm />
+        </details>
+      </section>
+      <section>
+        <h2 className="section-title">Dividendi per anno</h2>
+        <DividendExport dividends={dividendsList} />
+        <table className="mbb">
+          <thead><tr><th>Anno</th><th>Valuta</th><th className="num">Totale</th><th className="num">Pagamenti</th></tr></thead>
+          <tbody>
+            {Object.entries(dividendsByYear).sort(([a], [b]) => b.localeCompare(a)).map(([year, byCurrency]) => Object.values(byCurrency).map((entry) => (
+              <tr key={`${year}-${entry.currency}`}><td>{year}</td><td>{entry.currency}</td><td className="num">{formatMoney(entry.total, entry.currency)}</td><td className="num">{entry.count}</td></tr>
+            )))}
+          </tbody>
         </table>
       </section>
       <section>
-        <h2>Posizioni</h2>
-        <table>
-          <thead><tr><th>Ticker</th><th>Nome</th><th>Quantità</th><th>Prezzo medio</th><th>Prezzo attuale</th><th>Valore</th><th>Costo</th><th>Rendimento</th><th>Dividendi</th><th>Azioni</th></tr></thead>
-          <tbody>{rows.map((r: any) => (<tr key={r.id}><td>{r.ticker}</td><td>{r.name}</td><td>{r.quantity}</td><td>{formatMoney(Number(r.average_price), r.currency)}</td><td>{r.current_price === null ? '—' : formatMoney(Number(r.current_price), r.current_price_currency ?? r.currency)}</td><td>{r.value === null ? '—' : formatMoney(r.value, r.current_price_currency ?? r.currency)}</td><td>{formatMoney(r.cost, r.currency)}</td><td>{r.ret === null ? '—' : formatPct(r.ret)}</td><td>{formatMoney(r.divs, r.currency)}</td><td><HoldingActions holding={{ id: r.id, ticker: r.ticker, quantity: r.quantity, average_price: r.average_price }} /></td></tr>))}</tbody>
-        </table>
-        <HoldingForm />
+        <h2 className="section-title">Notizie finanziarie</h2>
+        {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : newsList.slice(0, 10).map((n) => (
+          <article key={n.id} className="news-item">
+            <span className="news-tag">{n.ticker}</span>
+            <h3><a href={n.url} target="_blank" rel="noreferrer">{n.title}</a></h3>
+            <p className="news-meta">{n.source} · {new Date(n.published_at).toLocaleDateString('it-IT')}</p>
+          </article>
+        ))}
+        <p className="small">Solo notizie di borsa e di società.</p>
       </section>
-      <section>
-        <h2>Scenari</h2>
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><ScenarioForm holdingId={h.id} currentPrice={h.current_price} currency={h.currency} /></div>))}
-        <table>
-          <thead><tr><th>Ticker</th><th>Nome scenario</th><th>Prezzo scenario</th><th>EPS</th><th>Note</th></tr></thead>
-          <tbody>{(scenarios ?? []).map((s: any) => (<tr key={s.id}><td>{holdingTickerById[s.holding_id] ?? '—'}</td><td>{s.scenario_name}</td><td>{s.price_scenario}</td><td>{s.eps}</td><td>{s.note}</td></tr>))}</tbody>
+      <details className="secondary">
+        <summary>Dividendi e scenari</summary>
+        {holdingsList.map((h) => {
+          const scenariosForHolding = scenariosList.filter((s) => s.holding_id === h.id);
+          const expected = scenariosForHolding.reduce((sum, s) => sum + Number(s.target_price ?? 0) * Number(s.probability ?? 0), 0);
+          return (
+            <div key={h.id}>
+              <h3>{h.ticker} — {h.name}</h3>
+              <table className="mbb">
+                <thead><tr><th>Scenario</th><th className="num">Prezzo target</th><th className="num">Probabilità</th><th>Fonte</th><th></th></tr></thead>
+                <tbody>
+                  {scenariosForHolding.map((s) => (
+                    <tr key={s.id}>
+                      <td>{s.scenario}</td>
+                      <td className="num">{formatMoney(Number(s.target_price ?? 0), s.target_currency ?? 'EUR')}</td>
+                      <td className="num">{formatPct(Number(s.probability ?? 0))}</td>
+                      <td>{s.source ?? '—'}</td>
+                      <td><DeleteButton table="scenarios" id={s.id} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {scenariosForHolding.length > 0 && <p>Valore atteso: {formatMoney(expected, scenariosForHolding[0]?.target_currency ?? 'EUR')}</p>}
+              <ScenarioForm holdingId={h.id} ticker={h.ticker} />
+              <DividendForm holdingId={h.id} ticker={h.ticker} />
+            </div>
+          );
+        })}
+        <h3>Dividendi</h3>
+        <table className="mbb">
+          <thead><tr><th>Ticker</th><th className="num">Importo</th><th>Valuta</th><th>Data pagamento</th><th></th></tr></thead>
+          <tbody>
+            {dividendsList.map((d) => (
+              <tr key={d.id}>
+                <td>{holdingsList.find((h) => h.id === d.holding_id)?.ticker ?? '—'}</td>
+                <td className="num">{formatMoney(Number(d.amount ?? 0), d.currency)}</td>
+                <td>{d.currency}</td>
+                <td>{new Date(d.payment_date).toLocaleDateString('it-IT')}</td>
+                <td><DeleteButton table="dividends" id={d.id} /></td>
+              </tr>
+            ))}
+          </tbody>
         </table>
-      </section>
-      <section>
-        <h2>Dividendi</h2>
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><DividendForm holdingId={h.id} ticker={h.ticker} /></div>))}
-        <table>
-          <thead><tr><th>Ticker</th><th>Importo</th><th>Valuta</th><th>Data pagamento</th><th>Fonte</th><th>Azioni</th></tr></thead>
-          <tbody>{(dividends ?? []).map((d: any) => (<tr key={d.id}><td>{d.ticker}</td><td>{formatMoney(Number(d.amount), d.currency)}</td><td>{d.currency}</td><td>{d.payment_date}</td><td>{d.source}</td><td><DeleteButton table="dividends" id={d.id} label={`il dividendo ${d.ticker} del ${d.payment_date}`} /></td></tr>))}</tbody>
-        </table>
-        <h3>Dividendi incassati per anno</h3>
-        <DividendExport dividends={(dividends ?? []).map((d: any) => ({ ticker: d.ticker, amount: Number(d.amount), currency: d.currency, payment_date: d.payment_date }))} />
-        <table>
-          <thead><tr><th>Anno</th><th>Valuta</th><th>Totale</th><th>Numero</th></tr></thead>
-          <tbody>{dividendsByYearList.map((row) => (<tr key={`${row.year}-${row.currency}`}><td>{row.year}</td><td>{row.currency}</td><td>{formatMoney(row.total, row.currency)}</td><td>{row.count}</td></tr>))}</tbody>
+      </details>
+      <details className="secondary">
+        <summary>Storico: posizioni passate e rendimento per anno</summary>
+        <ClosedHoldingForm />
+        <h3>Posizioni passate</h3>
+        <table className="mbb">
+          <thead><tr><th>Ticker</th><th>Nome</th><th className="num">Qtà</th><th className="num">Prezzo medio</th><th className="num">Prezzo vendita</th><th>Data vendita</th><th className="num">Dividendi</th><th className="num">Guadagno</th><th className="num">Rendimento</th><th></th></tr></thead>
+          <tbody>
+            {closedWithGain.map((c) => (
+              <tr key={c.id}>
+                <td>{c.ticker}</td>
+                <td>{c.name}</td>
+                <td className="num">{c.quantity}</td>
+                <td className="num">{formatMoney(Number(c.average_price), c.currency)}</td>
+                <td className="num">{formatMoney(Number(c.sell_price), c.currency)}</td>
+                <td>{new Date(c.sell_date).toLocaleDateString('it-IT')}</td>
+                <td className="num">{formatMoney(Number(c.dividends_received ?? 0), c.currency)}</td>
+                <td className="num">{formatMoney(c.gain, c.currency)}</td>
+                <td className="num">{c.ret != null ? formatPct(c.ret) : '—'}</td>
+                <td><DeleteButton table="closed_holdings" id={c.id} /></td>
+              </tr>
+            ))}
+          </tbody>
         </table>
         <h3>Rendimento per anno</h3>
-        <table>
-          <thead><tr><th>Anno</th><th>Valore iniziale</th><th>Valore finale</th><th>Dividendi</th><th>Rendimento</th></tr></thead>
-          <tbody>{yearlyReturn.map((row) => (<tr key={row.year}><td>{row.year}</td><td>{formatMoney(row.first, 'EUR')}</td><td>{formatMoney(row.last, 'EUR')}</td><td>{formatMoney(row.dividends, 'EUR')}</td><td>{row.ret === null ? '—' : formatPct(row.ret)}</td></tr>))}</tbody>
+        <table className="mbb">
+          <thead><tr><th>Anno</th><th className="num">Valore inizio</th><th className="num">Valore fine</th><th className="num">Dividendi</th><th className="num">Rendimento</th></tr></thead>
+          <tbody>
+            {yearlyReturn.map((y) => (
+              <tr key={y.year}>
+                <td>{y.year}</td>
+                <td className="num">{formatMoney(y.startValue, 'EUR')}</td>
+                <td className="num">{formatMoney(y.endValue, 'EUR')}</td>
+                <td className="num">{formatMoney(y.dividends, 'EUR')}</td>
+                <td className="num">{y.ret != null ? formatPct(y.ret) : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
         </table>
-      </section>
-      <section>
-        <h2>Posizioni passate</h2>
-        <ClosedHoldingForm />
-        <table>
-          <thead><tr><th>Ticker</th><th>Nome</th><th>Quantità</th><th>Prezzo medio</th><th>Prezzo di vendita</th><th>Guadagno</th><th>Rendimento</th><th>Data vendita</th><th>Azioni</th></tr></thead>
-          <tbody>{closedWithGain.map((c: any) => (<tr key={c.id}><td>{c.ticker}</td><td>{c.name}</td><td>{c.quantity}</td><td>{formatMoney(Number(c.average_price), c.currency)}</td><td>{formatMoney(Number(c.sell_price), c.currency)}</td><td>{formatMoney(c.gain, c.currency)}</td><td>{c.ret === null ? '—' : formatPct(c.ret)}</td><td>{c.sell_date}</td><td><DeleteButton table="closed_holdings" id={c.id} label={`la posizione passata ${c.ticker}`} /></td></tr>))}</tbody>
+        <h3>Guadagno realizzato per anno</h3>
+        <table className="mbb">
+          <thead><tr><th>Anno</th><th>Valuta</th><th className="num">Guadagno realizzato</th></tr></thead>
+          <tbody>
+            {Object.entries(realizedByYear).sort(([a], [b]) => b.localeCompare(a)).map(([year, byCurrency]) => Object.entries(byCurrency).map(([currency, total]) => (
+              <tr key={`${year}-${currency}`}><td>{year}</td><td>{currency}</td><td className="num">{formatMoney(total, currency)}</td></tr>
+            )))}
+          </tbody>
         </table>
-      </section>
-      <section>
-        <h2>Bilanci caricati</h2>
-        <table>
-          <thead><tr><th>File</th><th>Ticker</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Caricato il</th><th>Azioni</th></tr></thead>
-          <tbody>{(documents ?? []).map((b: any) => (<tr key={b.id}><td>{b.file_name}</td><td>{b.ticker}</td><td>{b.extracted_fcf}</td><td>{b.extracted_eps}</td><td>{b.extracted_debt}</td><td>{b.uploaded_at ? new Date(b.uploaded_at).toLocaleDateString('it-IT') : '—'}</td><td><DeleteButton table="documents" id={b.id} label={`il bilancio ${b.file_name}`} /></td></tr>))}</tbody>
+      </details>
+      <details className="secondary">
+        <summary>Bilanci e dati compagnia</summary>
+        <h3>Documenti</h3>
+        <table className="mbb">
+          <thead><tr><th>Nome file</th><th>Ticker</th><th>Tipo documento</th><th>Caricato il</th><th></th></tr></thead>
+          <tbody>
+            {documentsList.map((d) => (
+              <tr key={d.id}>
+                <td>{d.file_name}</td>
+                <td>{d.ticker}</td>
+                <td>{d.document_type}</td>
+                <td>{new Date(d.uploaded_at).toLocaleDateString('it-IT')}</td>
+                <td><a href={d.file_url} target="_blank" rel="noreferrer">Apri</a></td>
+              </tr>
+            ))}
+          </tbody>
         </table>
-        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><UploadBilancio holdingId={h.id} ticker={h.ticker} /></div>))}
-        <p>Per caricare un bilancio vai alla pagina <Link href="/bilanci">Bilanci</Link>.</p>
-      </section>
-      <section>
-        <h2>Dati compagnia</h2>
-        {companyData.length === 0 ? <p>Nessun dato compagnia verificato ancora.</p> : companyData.map((c: any) => (
-          <div key={c.id}>
-            <h3>{c.ticker} - {c.name}</h3>
-            <p>FCF: {c.fcf} {c.fcf_currency} - EPS: {c.eps} {c.eps_currency} - Debito totale: {c.total_debt} {c.debt_currency} - Target consenso: {c.consensus_target} {c.consensus_target_currency} - Analisti consenso: {c.consensus_analysts} - Fonte: {c.source_name} (<a href={c.source_url}>{c.source_url}</a>) - Verificato il: {c.verified_at ? new Date(c.verified_at).toLocaleDateString('it-IT') : '—'}</p>
-          </div>
+        {holdingsList.map((h) => (
+          <details key={h.id}>
+            <summary>Carica bilancio — {h.ticker}</summary>
+            <UploadBilancio holdingId={h.id} ticker={h.ticker} />
+          </details>
         ))}
-        {holdingsList.map((h: any) => (
-          <CompanyDataForm key={'form-' + h.id} ticker={h.ticker} currency={h.currency} />
-        ))}
-      </section>
-      <section>
-        <h2>Notizie</h2>
-        {newsItems.length === 0 ? <p>Nessuna notizia verificata ancora per i tuoi titoli.</p> : newsItems.map((n: any) => (
-          <div key={n.id}>
-            <h3>{n.ticker} - {n.title}</h3>
-            <p>Fonte: {n.source_name} (<a href={n.source_url}>{n.source_url}</a>) - Pubblicata il: {n.published_at ? new Date(n.published_at).toLocaleDateString('it-IT') : '—'}</p>
-          </div>
-        ))}
-      </section>
+        <p><Link href="/bilanci">Vai alla pagina Bilanci</Link></p>
+        <h3>Dati compagnia</h3>
+        {holdingsList.map((h) => {
+          const dataForHolding = companyDataByHolding[h.ticker] ?? [];
+          return (
+            <div key={h.id}>
+              <h4>{h.ticker}</h4>
+              {dataForHolding.length === 0 ? <p className="small">Nessun dato compagnia.</p> : (
+                <ul>
+                  {dataForHolding.map((c) => (
+                    <li key={c.id}>
+                      <strong>{c.company_name ?? c.ticker}</strong>
+                      {c.sector ? ` — ${c.sector}` : ''}
+                      {c.industry ? ` · ${c.industry}` : ''}
+                      {c.description ? <p>{c.description}</p> : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <CompanyDataForm holdingId={h.id} ticker={h.ticker} />
+            </div>
+          );
+        })}
+      </details>
+      <p className="small">Fonti gratuite: Yahoo Finance per i prezzi, Frankfurter (BCE) per i cambi, Google News RSS per le notizie. Nessun servizio a pagamento.</p>
     </main>
   );
 }
