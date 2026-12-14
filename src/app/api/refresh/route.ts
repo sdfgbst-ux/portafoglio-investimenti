@@ -86,6 +86,8 @@ export async function GET(req: Request) {
   let holdings_checked = 0;
   let prices_updated = 0;
   const scenarioInputs: { id: string; user_id: string; ticker: string; currency: string; quantity: number; price: number; low52: number | null; high52: number | null }[] = [];
+  const priceMoves: { user_id: string; ticker: string; currency: string; price: number; prevClose: number; change: number }[] = [];
+  const divEventsByHolding = new Map<string, { h: { id: string; user_id: string; ticker: string; currency: string; quantity: number }; events: { date: string; amount: number }[] }>();
 
   const { data: holdings } = await admin.from('holdings').select('id, user_id, ticker, currency, quantity');
   for (const h of holdings || []) {
@@ -113,7 +115,6 @@ export async function GET(req: Request) {
         price = meta.regularMarketPrice;
         priceDate = meta.regularMarketTime ? new Date(meta.regularMarketTime * 1000) : null;
       }
-      // Yahoo mette il simbolo in meta.symbol (non in result.symbol).
       const symbolOk = String(meta.symbol || result.symbol || '').toLowerCase() === symbol;
       const currencyOk = meta.currency === h.currency;
       const fresh = priceDate ? Date.now() - priceDate.getTime() <= 7 * 24 * 3600 * 1000 : false;
@@ -123,6 +124,18 @@ export async function GET(req: Request) {
       }
       const low52 = meta.fiftyTwoWeekLow != null && Number(meta.fiftyTwoWeekLow) > 0 ? Number(meta.fiftyTwoWeekLow) : null;
       const high52 = meta.fiftyTwoWeekHigh != null && Number(meta.fiftyTwoWeekHigh) > 0 ? Number(meta.fiftyTwoWeekHigh) : null;
+      let prevClose: number | null = null;
+      let seenLast = false;
+      for (let i = closes.length - 1; i >= 0; i--) {
+        const c = closes[i];
+        if (c === null || c === undefined) continue;
+        if (!seenLast) { seenLast = true; continue; }
+        prevClose = c;
+        break;
+      }
+      if (prevClose !== null && price > 0 && prevClose > 0) {
+        priceMoves.push({ user_id: h.user_id, ticker: h.ticker, currency: h.currency, price, prevClose, change: price / prevClose - 1 });
+      }
       const { error } = await admin
         .from('holdings')
         .update({
@@ -216,8 +229,6 @@ export async function GET(req: Request) {
     else snapshots++;
   }
 
-  // Scenari automatici (studio del team): range 52 settimane + target consenso quando disponibile.
-  // Uno scenario manuale vero (fonte diversa da quella automatica e da quella segnaposto) non viene mai toccato.
   let scenarios = 0;
   for (const h of scenarioInputs) {
     if (h.low52 == null || h.high52 == null || !(h.high52 > h.low52)) continue;
@@ -274,7 +285,6 @@ export async function GET(req: Request) {
     }
   }
 
-  // Dividendi automatici: eventi Yahoo Finance degli ultimi 365 giorni, mai duplicati (stessa holding + stessa data).
   let dividends_found = 0;
   let dividends_inserted = 0;
   for (const h of scenarioInputs) {
@@ -287,6 +297,7 @@ export async function GET(req: Request) {
       continue;
     }
     dividends_found += events.length;
+    if (events.length > 0) divEventsByHolding.set(h.id, { h: { id: h.id, user_id: h.user_id, ticker: h.ticker, currency: h.currency, quantity: h.quantity }, events });
     if (events.length === 0) continue;
     const { data: existingDivs } = await admin.from('dividends').select('payment_date').eq('holding_id', h.id);
     const existingDates = new Set((existingDivs || []).map((d: any) => d.payment_date));
@@ -309,5 +320,57 @@ export async function GET(req: Request) {
     }
   }
 
-  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, errors });
+  let alerts_created = 0;
+  try {
+    const todayStart = new Date(today + 'T00:00:00Z').toISOString();
+    const { data: existingAlerts } = await admin.from('alerts').select('user_id, ticker, type').gte('created_at', todayStart);
+    const seen = new Set((existingAlerts || []).map((a: any) => `${a.user_id}|${a.ticker}|${a.type}`));
+    const queue: { user_id: string; ticker: string; type: string; message: string }[] = [];
+    for (const m of priceMoves) {
+      if (Math.abs(m.change) >= 0.05) {
+        queue.push({
+          user_id: m.user_id,
+          ticker: m.ticker,
+          type: 'movimento',
+          message: `${m.ticker}: ${m.change >= 0 ? '+' : ''}${(m.change * 100).toFixed(1)}% oggi (da ${m.prevClose.toFixed(2)} a ${m.price.toFixed(2)} ${m.currency})`,
+        });
+      }
+    }
+    for (const h of scenarioInputs) {
+      const { data: sc } = await admin.from('scenarios').select('scenario, target_price').eq('holding_id', h.id);
+      const bear = (sc || []).find((s: any) => s.scenario === 'bear');
+      const bull = (sc || []).find((s: any) => s.scenario === 'bull');
+      if (bull && Number(bull.target_price) > 0 && h.price >= Number(bull.target_price)) {
+        queue.push({ user_id: h.user_id, ticker: h.ticker, type: 'target', message: `${h.ticker}: ha raggiunto il target bull di ${Number(bull.target_price).toFixed(2)} ${h.currency} (prezzo ${h.price.toFixed(2)})` });
+      } else if (bear && Number(bear.target_price) > 0 && h.price <= Number(bear.target_price)) {
+        queue.push({ user_id: h.user_id, ticker: h.ticker, type: 'target', message: `${h.ticker}: è sotto il target bear di ${Number(bear.target_price).toFixed(2)} ${h.currency} (prezzo ${h.price.toFixed(2)})` });
+      }
+    }
+    for (const { h, events } of divEventsByHolding.values()) {
+      if (events.length === 0) continue;
+      const last = events[events.length - 1];
+      const quarterly = events.length >= 3;
+      const next = new Date(last.date + 'T00:00:00Z');
+      next.setUTCMonth(next.getUTCMonth() + (quarterly ? 3 : 12));
+      const daysAhead = Math.round((next.getTime() - Date.now()) / (24 * 60 * 60 * 1000));
+      if (daysAhead >= 0 && daysAhead <= 7) {
+        queue.push({
+          user_id: h.user_id,
+          ticker: h.ticker,
+          type: 'dividendo',
+          message: `${h.ticker}: dividendo atteso intorno al ${next.toISOString().slice(0, 10)} (stimato: ${last.amount.toFixed(2)} ${h.currency} per azione × ${h.quantity} azioni)`,
+        });
+      }
+    }
+    for (const a of queue) {
+      const key = `${a.user_id}|${a.ticker}|${a.type}`;
+      if (seen.has(key)) continue;
+      const { error } = await admin.from('alerts').insert(a);
+      if (!error) { alerts_created++; seen.add(key); }
+    }
+  } catch (e) {
+    errors.push('avvisi: ' + String(e));
+  }
+
+  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, alerts_created, errors });
 }
