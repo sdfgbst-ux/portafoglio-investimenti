@@ -56,42 +56,36 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   const meta = result.meta ?? {};
   const timestamps: number[] = result.timestamp ?? [];
   const closes: (number | null)[] = result.indicators?.quote?.[0]?.close ?? [];
-  const series = timestamps.map((t: number, i: number) => ({ t, close: closes[i] })).filter((p: { t: number; close: number | null }) => typeof p.close === 'number');
+  const series = timestamps.map((t: number, i: number) => ({ t, close: closes[i] })).filter((p: { t: number; close: number | null }) => typeof p.close === 'number' && p.close > 0) as { t: number; close: number }[];
   if (series.length === 0) return null;
   const lastClose = series[series.length - 1].close;
   const price = typeof meta.regularMarketPrice === 'number' && meta.regularMarketPrice > 0 ? meta.regularMarketPrice : lastClose;
   const closeAtOrBefore = (targetSec: number): number | null => {
     let found: number | null = null;
-    for (const p of series) {
-      if (p.t <= targetSec) found = p.close;
-      else break;
-    }
+    for (const p of series) { if (p.t <= targetSec) found = p.close; else break; }
     return found;
   };
-  const close1m = closeAtOrBefore(nowSec - 30 * 24 * 60 * 60);
-  const close3m = closeAtOrBefore(nowSec - 90 * 24 * 60 * 60);
-  const change1m = close1m != null && close1m > 0 ? price / close1m - 1 : null;
-  const change3m = close3m != null && close3m > 0 ? price / close3m - 1 : null;
-  const rawEvents = result.events?.div ?? {};
+  const close30 = closeAtOrBefore(nowSec - 30 * 24 * 60 * 60);
+  const close90 = closeAtOrBefore(nowSec - 90 * 24 * 60 * 60);
+  const dividends = result.events?.dividends ?? {};
   const dividendEvents: { date: string; amount: number }[] = [];
-  for (const key of Object.keys(rawEvents)) {
-    const ev = rawEvents[key];
+  let ttmDividend = 0;
+  for (const ev of Object.values(dividends) as any[]) {
     if (ev && typeof ev.amount === 'number' && typeof ev.date === 'number' && ev.date >= elevenYearsAgoSec && ev.date <= nowSec) {
-      dividendEvents.push({ date: new Date(ev.date * 1000).toISOString().slice(0, 10), amount: ev.amount });
+      const d = new Date(ev.date * 1000).toISOString().slice(0, 10);
+      dividendEvents.push({ date: d, amount: ev.amount });
+      if (ev.date >= yearAgoSec) ttmDividend += ev.amount;
     }
   }
   dividendEvents.sort((a, b) => a.date.localeCompare(b.date));
-  let ttmDividend = 0;
-  for (const e of dividendEvents) {
-    const sec = Math.floor(new Date(e.date + 'T00:00:00Z').getTime() / 1000);
-    if (sec >= yearAgoSec) ttmDividend += e.amount;
-  }
-  const byYear = new Map<number, number>();
-  for (const e of dividendEvents) {
-    const y = Number(e.date.slice(0, 4));
-    byYear.set(y, (byYear.get(y) ?? 0) + e.amount);
-  }
+  // Crescita dei dividendi a 5 anni: solo anni solari completi.
   let dividendGrowth5y: number | null = null;
+  const currentYear = new Date().getFullYear();
+  const byYear = new Map<number, number>();
+  for (const ev of dividendEvents) {
+    const y = Number(ev.date.slice(0, 4));
+    if (y < currentYear) byYear.set(y, (byYear.get(y) ?? 0) + ev.amount);
+  }
   const completeYears = [...byYear.entries()].sort(([a], [b]) => a - b).slice(-5);
   if (completeYears.length === 5) {
     const first = completeYears[0][1];
@@ -108,15 +102,15 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   }
   return {
     symbol,
-    name: typeof meta.longName === 'string' && meta.longName ? meta.longName : typeof meta.shortName === 'string' && meta.shortName ? meta.shortName : symbol,
-    currency: typeof meta.currency === 'string' && meta.currency ? meta.currency : 'EUR',
+    name: meta.longName || meta.shortName || symbol,
+    currency: meta.currency || '',
     price,
-    change1m,
-    change3m,
+    change1m: close30 ? price / close30 - 1 : null,
+    change3m: close90 ? price / close90 - 1 : null,
     low52: typeof meta.fiftyTwoWeekLow === 'number' ? meta.fiftyTwoWeekLow : null,
     high52: typeof meta.fiftyTwoWeekHigh === 'number' ? meta.fiftyTwoWeekHigh : null,
     ttmDividend,
-    dividendYield: ttmDividend > 0 && price > 0 ? ttmDividend / price : null,
+    dividendYield: price > 0 ? ttmDividend / price : null,
     dividendGrowth5y,
     dividendStreakYears,
     dividendEvents,
