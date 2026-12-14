@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { AMBIGUOUS_TICKERS } from '@/lib/sources';
+import TickerSearch from '@/components/TickerSearch';
 
 export default function WatchlistForm() {
   const [ticker, setTicker] = useState('');
@@ -27,6 +28,7 @@ export default function WatchlistForm() {
   return (
     <form onSubmit={onSubmit} className="card">
       <h2>Aggiungi titolo da seguire</h2>
+      <TickerSearch onSelect={(pick) => { setTicker(pick.symbol); setName(pick.name); }} />
       {warning && <p className="warning">{warning}</p>}
       <label>Ticker<input required value={ticker} onChange={(e) => setTicker(e.target.value.toUpperCase())} placeholder="MSFT" /></label>
       <label>Nome (facoltativo)<input value={name} onChange={(e) => setName(e.target.value)} placeholder="Microsoft" /></label>
