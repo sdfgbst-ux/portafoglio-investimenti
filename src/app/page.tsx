@@ -219,7 +219,7 @@ export default async function Dashboard() {
                       <td className="num">{formatMoney(Number(s.target_price ?? 0), s.target_currency ?? 'EUR')}</td>
                       <td className="num">{formatPct(Number(s.probability ?? 0))}</td>
                       <td>{s.source ?? '—'}</td>
-                      <td><DeleteButton table="scenarios" id={s.id} /></td>
+                      <td><DeleteButton table="scenarios" id={s.id} label={s.scenario ?? 'scenario'} /></td>
                     </tr>
                   ))}
                 </tbody>
@@ -240,7 +240,7 @@ export default async function Dashboard() {
                 <td className="num">{formatMoney(Number(d.amount ?? 0), d.currency)}</td>
                 <td>{d.currency}</td>
                 <td>{new Date(d.payment_date).toLocaleDateString('it-IT')}</td>
-                <td><DeleteButton table="dividends" id={d.id} /></td>
+                <td><DeleteButton table="dividends" id={d.id} label="dividendo" /></td>
               </tr>
             ))}
           </tbody>
@@ -264,7 +264,7 @@ export default async function Dashboard() {
                 <td className="num">{formatMoney(Number(c.dividends_received ?? 0), c.currency)}</td>
                 <td className="num">{formatMoney(c.gain, c.currency)}</td>
                 <td className="num">{c.ret != null ? formatPct(c.ret) : '—'}</td>
-                <td><DeleteButton table="closed_holdings" id={c.id} /></td>
+                <td><DeleteButton table="closed_holdings" id={c.id} label={`posizione ${c.ticker}`} /></td>
               </tr>
             ))}
           </tbody>
