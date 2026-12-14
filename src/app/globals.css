@@ -95,3 +95,77 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
 
 
 .benchmark-note strong { color: #0b2a4a; }
+
+
+/* Telefono: layout compatto, tabelle con scorrimento orizzontale, KPI su 2 colonne. */
+@media (max-width: 640px) {
+  main.container {
+    padding: 16px 16px 48px;
+  }
+
+  h1 {
+    font-size: 22px;
+  }
+
+  .headline {
+    font-size: 17px;
+  }
+
+  .kpi-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 16px;
+  }
+
+  .kpi .value {
+    font-size: 24px;
+  }
+
+  table.mbb {
+    display: block;
+    overflow-x: auto;
+    white-space: nowrap;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  table.mbb th,
+  table.mbb td {
+    padding: 8px 10px 8px 0;
+  }
+
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+    width: 100%;
+    margin: 4px 0;
+  }
+
+  .form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  button {
+    padding: 10px 16px;
+  }
+
+  .auth-card {
+    margin: 24px auto;
+    padding: 20px;
+  }
+
+  .site-header-inner {
+    padding: 12px 16px;
+  }
+
+  .site-header span {
+    display: block;
+  }
+
+  .chart-legend {
+    flex-wrap: wrap;
+  }
+
+  .news-item .title {
+    font-size: 14px;
+  }
+}
