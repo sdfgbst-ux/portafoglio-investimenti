@@ -53,9 +53,13 @@ export function computeTeamPrice(input: {
 }): TeamPrice {
   const { price, ttmDividend, dividendEvents, consensusTarget, scenarioBase, low52, high52 } = input;
   // Crescita dei dividendi: dividendi annuali reali per anno solare.
+  // Il DDM usa solo gli ultimi 4 anni di eventi (la finestra di fetch è
+  // di 6 anni per la crescita a 5 anni): così il metodo non cambia.
+  const fourYearsAgo = new Date(Date.now() - 4 * 365 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+  const ddmEvents = dividendEvents.filter((ev) => ev.date >= fourYearsAgo);
   let dividendGrowth: number | null = null;
   const byYear = new Map<string, number>();
-  for (const ev of dividendEvents) {
+  for (const ev of ddmEvents) {
     const y = ev.date.slice(0, 4);
     byYear.set(y, (byYear.get(y) ?? 0) + ev.amount);
   }
