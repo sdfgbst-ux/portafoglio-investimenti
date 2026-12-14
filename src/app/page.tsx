@@ -132,7 +132,7 @@ export default async function Dashboard() {
           <thead><tr><th>Ticker</th><th>Importo</th><th>Valuta</th><th>Data pagamento</th><th>Fonte</th></tr></thead>
           <tbody>{(dividends ?? []).map((d: any) => (<tr key={d.id}><td>{d.ticker}</td><td>{formatMoney(Number(d.amount), d.currency)}</td><td>{d.currency}</td><td>{d.payment_date}</td><td>{d.source}</td></tr>))}</tbody>
         </table>
-        <DividendForm />
+        {holdingsList.map((h: any) => (<div key={h.id}><h3>{h.ticker} - {h.name}</h3><DividendForm holdingId={h.id} ticker={h.ticker} /></div>))}
       </section>
       <section>
         <h2>Dividendi incassati per anno</h2>
