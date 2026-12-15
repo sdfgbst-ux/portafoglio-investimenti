@@ -103,6 +103,16 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
 .section-nav a:hover { text-decoration: underline; }
 
 
+/* Navigazione a schede tra le schermate (Panoramica, Posizioni, Analisi,
+   Dividendi, Fiscalità, Strumenti). Stessa riga su desktop, scorrimento
+   orizzontale senza overflow su telefono. Scheda attiva evidenziata. */
+.app-tabs { position: sticky; top: 0; z-index: 20; background: #ffffff; border-bottom: 1px solid #e3e8ee; padding: 10px 0; margin: 16px 0 8px; display: flex; gap: 4px 20px; flex-wrap: wrap; }
+.app-tabs a { font-size: 14px; color: #0b2a4a; text-decoration: none; font-weight: 600; white-space: nowrap; padding-bottom: 8px; border-bottom: 2px solid transparent; margin-bottom: -10px; }
+.app-tabs a:hover { text-decoration: underline; }
+.app-tabs a.active { border-bottom-color: #0b2a4a; font-weight: 700; }
+.app-links { font-size: 13px; color: #6b7684; margin: 4px 0 8px; }
+.app-links a { color: #0b2a4a; }
+
 section[id] { scroll-margin-top: 64px; }
 
 
@@ -161,6 +171,8 @@ section[id] { scroll-margin-top: 64px; }
   table.mbb.cards-mobile td.num { text-align: right; }
 
   .section-nav { overflow-x: auto; flex-wrap: nowrap; padding: 10px 4px; }
+
+  .app-tabs { overflow-x: auto; flex-wrap: nowrap; padding: 10px 4px; gap: 4px 20px; }
 
   .month-grid { grid-template-columns: 1fr 1fr; }
 

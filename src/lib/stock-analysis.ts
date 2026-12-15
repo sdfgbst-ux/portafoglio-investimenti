@@ -130,7 +130,9 @@ function cagr(first: number, last: number, spanYears: number): number | null {
 
 /**
  * Controllo di sanità della specifica §2 regola 4: |variazione YoY| > 50% su
- * ricavi o utile netto -> anno sospetto (escluso da mediane e CAGR).
+ * ricavi o utile netto -> anno sospetto, SEGNALATO ma non escluso dai calcoli
+ * (flag-only dal 15 dic 2026: la vecchia esclusione da mediane e CAGR
+ * cancellava anni reali, es. utile JNJ FY2023/FY2025).
  * Restituisce le note da aggiungere all'anno. Lo fa anche l'implementazione
  * EDGAR; qui è un secondo controllo difensivo sui dati ricevuti.
  */
@@ -294,13 +296,15 @@ export function analyzeStock(input: {
   const qualityYears: QualityYear[] = edgarYears.slice(-5).map((y) => {
     const extra = sanity.get(y.fy) ?? [];
     const suspicious = [...y.suspicious, ...extra];
-    const clean = suspicious.length === 0;
+    // Flag-only: l'anno sospetto resta incluso nei calcoli (mediane, CAGR)
+    // con il valore reale; è solo marcato in `suspicious` (asterisco in
+    // tabella + nota). Non si azzera più nulla.
     return {
       fy: y.fy,
-      roe: clean && y.netIncome != null && y.equity != null && y.equity !== 0 ? y.netIncome / y.equity : null,
-      opMargin: clean && y.operatingIncome != null && y.revenues != null && y.revenues !== 0 ? y.operatingIncome / y.revenues : null,
-      revenues: clean ? y.revenues : null,
-      eps: clean ? y.eps : null,
+      roe: y.netIncome != null && y.equity != null && y.equity !== 0 ? y.netIncome / y.equity : null,
+      opMargin: y.operatingIncome != null && y.revenues != null && y.revenues !== 0 ? y.operatingIncome / y.revenues : null,
+      revenues: y.revenues,
+      eps: y.eps,
       ocf: y.ocf,
       capex: y.capex,
       fcf: y.fcf,
@@ -310,7 +314,7 @@ export function analyzeStock(input: {
     };
   });
   for (const qy of qualityYears) {
-    if (qy.suspicious.length > 0) notes.push(`Anno ${qy.fy} sospetto: ${qy.suspicious.join('; ')} — escluso da mediane e CAGR.`);
+    if (qy.suspicious.length > 0) notes.push(`Anno ${qy.fy} sospetto: ${qy.suspicious.join('; ')} — segnalato, non escluso dai calcoli.`);
   }
   const roeMedian = median(qualityYears.map((y) => y.roe).filter((v): v is number => v != null));
   const opMarginMedian = median(qualityYears.map((y) => y.opMargin).filter((v): v is number => v != null));

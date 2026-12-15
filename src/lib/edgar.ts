@@ -29,11 +29,12 @@
 // - fallback debito / ricavi / patrimonio con regola dello stesso anno
 //   fiscale (stessa data `end`);
 // - controllo di sanità: |variazione YoY| > 50% su ricavi o utile netto ->
-//   anno sospetto: valore a null nella serie, campo segnalato in `suspicious`.
-//   NOTA: con l'estrazione annuale corretta l'utile JNJ oscilla davvero
-//   oltre il 50% YoY (plusvalenza Kenvue 2023, oneri talco 2024, recupero
-//   2025): la regola azzera valori reali (FY2023 e FY2025) — da rivedere
-//   con il team (es. soglia più alta per l'utile, o segnalare senza azzerare).
+//   anno segnalato in `suspicious`, MA il valore resta nella serie e resta
+//   incluso nei calcoli (flag-only, dal 15 dic 2026). Con l'estrazione
+//   annuale corretta l'utile JNJ oscilla davvero oltre il 50% YoY
+//   (plusvalenza Kenvue 2023, oneri talco 2024, recupero 2025): la vecchia
+//   regola, che azzerava il valore, cancellava anni reali (FY2023 e FY2025).
+//   L'anno sospetto resta marcato (asterisco in tabella + nota), mai escluso.
 // - anno fiscale di riferimento = fy dell'EPS (ultimo 10-K).
 // ROE e margine operativo NON si calcolano qui: chi usa i dati li calcola
 // (netIncome/equity, operatingIncome/revenues).
@@ -302,20 +303,19 @@ export async function fetchEdgarFacts(ticker: string, yearsCount = 5): Promise<E
     }
 
     // Controllo di sanità: |variazione YoY| > 50% su ricavi o utile netto.
-    // Il confronto è con l'ultimo anno valido (non sospetto), così un anno
-    // anomalo non fa scattare falsi positivi sull'anno successivo.
-    // Il valore sospetto va a null nella serie e il campo finisce in `suspicious`.
+    // Flag-only: il valore sospetto RESTA nella serie e resta incluso nei
+    // calcoli (mediane, CAGR, P/E); l'anno è solo marcato in `suspicious`
+    // (asterisco in tabella + nota in scheda titolo). Azzerarlo cancellava
+    // anni reali — es. utile netto JNJ FY2023 (plusvalenza Kenvue) e FY2025.
     const sanityCheck = (field: 'revenues' | 'netIncome') => {
-      let lastValid: number | null = null;
+      let prev: number | null = null;
       for (const y of years) {
         const v = y[field];
         if (v === null || v === undefined) continue;
-        if (lastValid !== null && lastValid !== 0 && Math.abs(v / lastValid - 1) > 0.5) {
-          y[field] = null;
+        if (prev !== null && prev !== 0 && Math.abs(v / prev - 1) > 0.5) {
           y.suspicious.push(field);
-        } else {
-          lastValid = v;
         }
+        prev = v;
       }
     };
     sanityCheck('revenues');

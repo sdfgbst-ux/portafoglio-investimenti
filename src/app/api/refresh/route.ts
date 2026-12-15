@@ -19,6 +19,23 @@ const AUTO_SCENARIO_SOURCE = 'Yahoo Finance (range 52 settimane) — automatico'
 const PLACEHOLDER_SCENARIO_SOURCE = 'Modello interno / consenso analisti (citare la fonte)';
 const AUTO_DIVIDEND_SOURCE = 'Yahoo Finance (automatico)';
 
+// Provenienza dell'arricchimento EDGAR (VOCE 2): quando EDGAR riempie solo
+// alcuni campi nulli di una riga manuale/bilancio, la riga NON viene
+// rietichettata come "SEC EDGAR" — la fonte originale resta e si aggiunge
+// una nota con i campi riempiti. Scelta fatta perché in company_data c'è
+// una sola colonna source_name (niente provenienza per campo senza una
+// migrazione di schema): la nota in source_name conserva l'informazione
+// senza cambiare lo schema. Se la riga è già interamente EDGAR, la fonte
+// resta quella; se la nota esiste già, i campi si uniscono senza duplicati.
+function enrichedSourceName(base: string | null, filledFields: string[]): string {
+  if (!base || base === EDGAR_SOURCE_NAME) return EDGAR_SOURCE_NAME;
+  const m = / \+ SEC EDGAR \(arricchimento: ([^)]*)\)$/.exec(base);
+  const prev = m ? m[1].split(',').map((s) => s.trim()).filter(Boolean) : [];
+  const all = [...new Set([...prev, ...filledFields])];
+  const clean = m ? base.slice(0, m.index) : base;
+  return clean + ` + SEC EDGAR (arricchimento: ${all.join(', ')})`;
+}
+
 async function authorized(req: Request) {
   const secret = process.env.CRON_SECRET;
   if (secret) {
@@ -334,6 +351,10 @@ export async function GET(req: Request) {
   // EDGAR e verified_at di oggi, il fetch viene saltato. Al massimo una
   // chiamata EDGAR per titolo per esecuzione. Errori EDGAR tollerati: il
   // refresh non fallisce se EDGAR non risponde.
+  // Provenienza: la source_name originale viene mantenuta con una nota di
+  // arricchimento (vedi enrichedSourceName sopra), mai rietichettata come
+  // "SEC EDGAR" quando EDGAR riempie solo alcuni campi; source_url si
+  // imposta solo se assente (stesso principio "solo campi nulli").
   let edgar_checked = 0;
   let edgar_updated = 0;
   let edgar_skipped = 0;
@@ -344,7 +365,7 @@ export async function GET(req: Request) {
       try {
         const { data: row } = await admin
           .from('company_data')
-          .select('id, fcf, eps, total_debt, source_name, verified_at')
+          .select('id, fcf, eps, total_debt, source_name, source_url, verified_at')
           .eq('ticker', ticker)
           .order('verified_at', { ascending: false })
           .limit(1)
@@ -369,24 +390,33 @@ export async function GET(req: Request) {
         }
         const latest = facts.years[facts.years.length - 1];
         const patch: Record<string, any> = {};
+        const filled: string[] = [];
         if ((!row || row.fcf == null) && latest.fcf != null) {
           patch.fcf = latest.fcf;
           patch.fcf_currency = 'USD';
+          filled.push('fcf');
         }
         if ((!row || row.eps == null) && latest.eps != null) {
           patch.eps = latest.eps;
           patch.eps_currency = 'USD';
+          filled.push('eps');
         }
         if ((!row || row.total_debt == null) && latest.debt != null) {
           patch.total_debt = latest.debt;
           patch.debt_currency = 'USD';
+          filled.push('total_debt');
         }
         if (Object.keys(patch).length === 0) {
           edgar_skipped++;
           continue;
         }
-        patch.source_name = EDGAR_SOURCE_NAME;
-        patch.source_url = companyFactsUrl(facts.cik);
+        if (!row) {
+          patch.source_name = EDGAR_SOURCE_NAME;
+          patch.source_url = companyFactsUrl(facts.cik);
+        } else {
+          patch.source_name = enrichedSourceName(row.source_name, filled);
+          if (!row.source_url) patch.source_url = companyFactsUrl(facts.cik);
+        }
         patch.verified_at = new Date().toISOString();
         if (!row) {
           patch.ticker = ticker;
