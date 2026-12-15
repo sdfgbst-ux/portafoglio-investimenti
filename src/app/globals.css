@@ -170,9 +170,10 @@ section[id] { scroll-margin-top: 64px; }
   table.mbb.cards-mobile td::before { content: attr(data-label); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7684; font-weight: 600; text-align: left; flex-shrink: 0; }
   table.mbb.cards-mobile td.num { text-align: right; }
 
-  .section-nav { overflow-x: auto; flex-wrap: nowrap; padding: 10px 4px; }
+  .section-nav { flex-wrap: wrap; overflow-x: visible; padding: 10px 4px; }
 
   .app-tabs { flex-wrap: wrap; overflow-x: visible; padding: 10px 4px; gap: 4px 20px; }
+  .app-tabs a { margin-bottom: 0; padding-bottom: 4px; }
 
   .month-grid { grid-template-columns: 1fr 1fr; }
 
