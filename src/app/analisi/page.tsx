@@ -143,7 +143,7 @@ export default async function Analisi() {
                 {teamPricingList.map((x) => (
                   <tr key={x.holding.id}>
                     <td><strong>{x.holding.ticker}</strong></td>
-                    <td className="num">{x.tp.composite != null || x.holding.current_price != null ? formatMoney(Number(x.holding.current_price ?? 0), x.holding.currency) : 'n.d.'}</td>
+                    <td className="num">{x.holding.current_price != null ? formatMoney(Number(x.holding.current_price), x.holding.currency) : 'n.d.'}</td>
                     <td className="num">{x.tp.consensus != null ? formatMoney(x.tp.consensus, x.holding.currency) : 'n.d.'}</td>
                     <td className="num">{x.tp.scenarioBase != null ? formatMoney(x.tp.scenarioBase, x.holding.currency) : 'n.d.'}</td>
                     <td className="num">{x.tp.ddm != null ? formatMoney(x.tp.ddm, x.holding.currency) : 'n.d.'}</td>

@@ -112,7 +112,7 @@ export default async function Panoramica() {
         <section>
           <h2 className="section-title">Per iniziare</h2>
           <ul>
-            <li>{hasPositions ? <span className="stat-good">✓ Fatto — </span> : ''}Importa il portafoglio da Fineco: <Link href="/strumenti">vai a Strumenti</Link></li>
+            <li>{hasPositions ? <span className="stat-good">✓ Fatto — </span> : ''}Importa il portafoglio (Fineco o CSV): <Link href="/strumenti">vai a Strumenti</Link></li>
             <li>{hasPositions ? <span className="stat-good">✓ Fatto — </span> : ''}Aggiungi la prima posizione: <Link href="/posizioni?add=">vai a Posizioni</Link></li>
             <li>{hasGoal ? <span className="stat-good">✓ Fatto — </span> : ''}Imposta un obiettivo: <Link href="#obiettivi">vai a Obiettivi</Link></li>
           </ul>
