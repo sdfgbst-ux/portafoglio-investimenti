@@ -1,12 +1,11 @@
 import Link from 'next/link';
 import { formatMoney, formatPct } from '@/lib/format';
+import { signClass } from '@/lib/state-color';
 import AppNav from '@/components/AppNav';
 import PositionsTable from '@/components/PositionsTable';
 import AllocationChart from '@/components/AllocationChart';
 import OrdersList from '@/components/OrdersList';
 import HoldingForm from '@/components/HoldingForm';
-import ScenarioForm from '@/components/ScenarioForm';
-import ThesisForm from '@/components/ThesisForm';
 import ClosedHoldingForm from '@/components/ClosedHoldingForm';
 import DeleteButton from '@/components/DeleteButton';
 import WatchlistForm from '@/components/WatchlistForm';
@@ -25,12 +24,37 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
   const { supabase, user, isAdmin } = await loadAuth();
   const core = await loadCore(supabase, user.id);
   const { rows, holdingsList, dividendsList, scenariosList, closedWithGain, realizedByYear, yearlyReturn, allocationItems, totalAlloc } = core;
-  const { fundamentalsList } = await loadFundamentalsData(
+  const { fundamentalsList, qualityList } = await loadFundamentalsData(
     core.holdingsList, core.companyDataList, core.scenariosList, core.valueEurByHoldingId, core.totalValue, core.hasVerifiedPrice, core.toEur,
   );
   const { rebalancePlan, rebalanceNotes, ordersReady, ordersSkipped } = loadRebalance(allocationItems, rows, totalAlloc, core.toEur);
   const { watchlistFundamentals } = await loadWatchlist(supabase, user.id);
   const positionsRows = loadPositionsRows(rows, fundamentalsList);
+  // Dettaglio per riga della tabella Posizioni (master-detail): scenari,
+  // dividendi, tesi e qualità di ogni titolo, dai dati già caricati sopra.
+  const holdingDetails = holdingsList.map((h: any) => ({
+    holdingId: h.id,
+    ticker: h.ticker,
+    name: h.name ?? null,
+    currency: h.currency,
+    currentPrice: h.current_price != null ? Number(h.current_price) : null,
+    notes: (h as any).notes ?? null,
+    scenarios: scenariosList.filter((s: any) => s.holding_id === h.id).map((s: any) => ({
+      id: s.id,
+      scenario: s.scenario,
+      target_price: s.target_price != null ? Number(s.target_price) : null,
+      target_currency: s.target_currency ?? null,
+      probability: s.probability != null ? Number(s.probability) : null,
+      source: s.source ?? null,
+    })),
+    dividends: dividendsList.filter((d: any) => d.holding_id === h.id).map((d: any) => ({
+      id: d.id,
+      amount: Number(d.amount ?? 0),
+      currency: d.currency ?? h.currency,
+      payment_date: d.payment_date,
+    })),
+    quality: qualityList.find((x: any) => x.holding.id === h.id)?.q ?? null,
+  }));
 
   return (
     <main className="container">
@@ -38,7 +62,7 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
       <AppNav email={user.email ?? ''} isAdmin={isAdmin} />
       <section>
         <h2 className="section-title">Posizioni</h2>
-        {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : <PositionsTable rows={positionsRows} />}
+        {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : <PositionsTable rows={positionsRows} details={holdingDetails} />}
         {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}
         {rebalancePlan.length > 0 && (
           <>
@@ -70,40 +94,6 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
         </details>
       </section>
       <details className="secondary">
-        <summary>Scenari</summary>
-        {holdingsList.map((h: any) => {
-          const scenariosForHolding = scenariosList.filter((s: any) => s.holding_id === h.id);
-          const expected = scenariosForHolding.reduce((sum: number, s: any) => sum + Number(s.target_price ?? 0) * Number(s.probability ?? 0), 0);
-          return (
-            <div key={h.id}>
-              <h3>{h.ticker} — {h.name}</h3>
-              <table className="mbb">
-                <thead><tr><th>Scenario</th><th className="num">Prezzo target</th><th className="num">Probabilità</th><th>Fonte</th><th></th></tr></thead>
-                <tbody>
-                  {scenariosForHolding.map((s: any) => (
-                    <tr key={s.id}>
-                      <td>{s.scenario}</td>
-                      <td className="num">{formatMoney(Number(s.target_price ?? 0), s.target_currency ?? 'EUR')}</td>
-                      <td className="num">{formatPct(Number(s.probability ?? 0))}</td>
-                      <td>{s.source ?? '—'}</td>
-                      <td><DeleteButton table="scenarios" id={s.id} label={s.scenario ?? 'scenario'} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              {scenariosForHolding.length > 0 && <p>Valore atteso: {formatMoney(expected, scenariosForHolding[0]?.target_currency ?? 'EUR')}</p>}
-              <ScenarioForm holdingId={h.id} currentPrice={h.current_price} currency={h.currency} />
-            </div>
-          );
-        })}
-      </details>
-      <details className="secondary">
-        <summary>Note di tesi</summary>
-        {holdingsList.length === 0 ? <p className="small">Nessuna posizione: la tesi del team si scrive per ogni titolo posseduto.</p> : holdingsList.map((h: any) => (
-          <ThesisForm key={h.id} holdingId={h.id} ticker={h.ticker} initial={(h as any).notes ?? null} />
-        ))}
-      </details>
-      <details className="secondary">
         <summary>Storico: posizioni passate e rendimento per anno</summary>
         <ClosedHoldingForm />
         <h3>Posizioni passate</h3>
@@ -119,8 +109,8 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
                 <td className="num">{formatMoney(Number(c.sell_price), c.currency)}</td>
                 <td>{new Date(c.sell_date).toLocaleDateString('it-IT')}</td>
                 <td className="num">{formatMoney(Number(c.dividends_received ?? 0), c.currency)}</td>
-                <td className="num">{formatMoney(c.gain, c.currency)}</td>
-                <td className="num">{c.ret != null ? formatPct(c.ret) : '—'}</td>
+                <td className={`num ${signClass(c.gain)}`}>{formatMoney(c.gain, c.currency)}</td>
+                <td className={`num ${signClass(c.ret)}`}>{c.ret != null ? formatPct(c.ret) : '—'}</td>
                 <td><DeleteButton table="closed_holdings" id={c.id} label={`posizione ${c.ticker}`} /></td>
               </tr>
             ))}
@@ -136,7 +126,7 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
                 <td className="num">{formatMoney(y.startValue, 'EUR')}</td>
                 <td className="num">{formatMoney(y.endValue, 'EUR')}</td>
                 <td className="num">{formatMoney(y.dividends, 'EUR')}</td>
-                <td className="num">{y.ret != null ? formatPct(y.ret) : '—'}</td>
+                <td className={`num ${signClass(y.ret)}`}>{y.ret != null ? formatPct(y.ret) : '—'}</td>
               </tr>
             ))}
           </tbody>
@@ -163,13 +153,13 @@ export default async function Posizioni({ searchParams }: { searchParams?: { add
                 <tr key={x.w.id}>
                   <td><strong>{x.w.ticker}</strong><br /><span className="small">{x.w.name ?? x.f?.name ?? ''}</span></td>
                   <td>{x.f ? formatMoney(x.f.price, x.f.currency || 'EUR') : 'n.d.'}</td>
-                  <td><span className={x.f?.change1m != null && x.f.change1m >= 0 ? 'pos' : 'neg'}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
-                  <td><span className={x.f?.change3m != null && x.f.change3m >= 0 ? 'pos' : 'neg'}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
+                  <td><span className={signClass(x.f?.change1m)}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
+                  <td><span className={signClass(x.f?.change3m)}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
                   <td>{x.f?.low52 != null ? formatMoney(x.f.low52, x.f.currency || 'EUR') : 'n.d.'}</td>
                   <td>{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
                   <td>{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
                   <td>{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
-                  <td>{(x.w as any).target_price != null ? (<>{formatMoney(Number((x.w as any).target_price), x.f?.currency || 'EUR')}{x.f && Number((x.w as any).target_price) > 0 ? (x.f.price <= Number((x.w as any).target_price) ? ' — raggiunto' : ` (${(((Number((x.w as any).target_price) / x.f.price) - 1) * 100).toFixed(1)}%)`) : ''}</>) : '—'}</td>
+                  <td>{(x.w as any).target_price != null ? (<>{formatMoney(Number((x.w as any).target_price), x.f?.currency || 'EUR')}{x.f && Number((x.w as any).target_price) > 0 ? (x.f.price <= Number((x.w as any).target_price) ? <span className="stat-good"> — raggiunto</span> : ` (${(((Number((x.w as any).target_price) / x.f.price) - 1) * 100).toFixed(1)}%)`) : ''}</>) : '—'}</td>
                   <td><Link href={`/posizioni?add=${x.w.ticker}&name=${encodeURIComponent(x.w.name ?? x.f?.name ?? '')}`}>Aggiungi al portafoglio</Link>{' '}<DeleteButton table="watchlist" id={x.w.id} label={x.w.ticker} /></td>
                 </tr>
               ))}

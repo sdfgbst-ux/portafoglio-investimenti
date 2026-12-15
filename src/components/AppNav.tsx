@@ -39,6 +39,18 @@ export default function AppNav({ email, isAdmin }: { email: string; isAdmin: boo
         <Link href="/dossier">Dossier fiscale</Link>{' · '}
         <Link href="/backtest">Track record del metodo</Link>
       </p>
+      <nav className="app-tabs-bottom" aria-label="Schermate del portafoglio">
+        {TABS.map((t) => (
+          <Link
+            key={t.href}
+            href={t.href}
+            className={pathname === t.href ? 'active' : ''}
+            aria-current={pathname === t.href ? 'page' : undefined}
+          >
+            {t.label}
+          </Link>
+        ))}
+      </nav>
     </>
   );
 }

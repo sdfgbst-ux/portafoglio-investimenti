@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { formatMoney, formatPct } from '@/lib/format';
+import { signClass, qualityVerdictClass, valuationVerdictClass } from '@/lib/state-color';
 import AppNav from '@/components/AppNav';
 import UploadBilancio from '@/components/UploadBilancio';
 import CompanyDataForm from '@/components/CompanyDataForm';
@@ -84,8 +85,8 @@ export default async function Analisi() {
                   <tr key={x.holding.id}>
                     <td data-label="Titolo"><strong>{x.holding.ticker}</strong><br /><span className="small">{x.f?.name ?? x.holding.ticker}</span></td>
                     <td data-label="Prezzo">{x.f ? formatMoney(x.f.price, x.f.currency || 'EUR') : 'n.d.'}</td>
-                    <td data-label="1 mese"><span className={x.f?.change1m != null && x.f.change1m >= 0 ? 'pos' : 'neg'}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
-                    <td data-label="3 mesi"><span className={x.f?.change3m != null && x.f.change3m >= 0 ? 'pos' : 'neg'}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
+                    <td data-label="1 mese"><span className={signClass(x.f?.change1m)}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
+                    <td data-label="3 mesi"><span className={signClass(x.f?.change3m)}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
                     <td data-label="Min 52s">{x.f?.low52 != null ? formatMoney(x.f.low52, x.f.currency || 'EUR') : 'n.d.'}</td>
                     <td data-label="Max 52s">{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
                     <td data-label="Div. 12m">{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
@@ -109,6 +110,7 @@ export default async function Analisi() {
           <p className="small">Il punteggio di qualità appare con la prima posizione: crescita del dividendo a 5 anni, anni consecutivi di crescita, payout su EPS e debito su FCF, da dati reali.</p>
         ) : (
           <>
+            <p className="small">Legenda: <span className="stat-good">verde = positivo</span>, <span className="stat-warn">ambra = da tenere d&apos;occhio</span>, <span className="stat-bad">rosso = negativo</span>.</p>
             <table className="mbb">
               <thead><tr><th>Titolo</th><th className="num">Punteggio</th><th>Giudizio</th><th>Cresc. div. 5a</th><th>Anni consecutivi</th><th>Payout EPS</th><th>Debito / FCF</th></tr></thead>
               <tbody>
@@ -116,7 +118,7 @@ export default async function Analisi() {
                   <tr key={x.holding.id}>
                     <td><strong>{x.holding.ticker}</strong></td>
                     <td className="num">{x.q.score != null ? `${x.q.score.toFixed(0)} / 100` : 'n.d.'}</td>
-                    <td>{x.q.verdict}</td>
+                    <td className={qualityVerdictClass(x.q.verdict)}>{x.q.verdict}</td>
                     <td>{x.q.components[0].value}</td>
                     <td>{x.q.components[1].value}</td>
                     <td>{x.q.components[2].value}</td>
@@ -146,8 +148,8 @@ export default async function Analisi() {
                     <td className="num">{x.tp.scenarioBase != null ? formatMoney(x.tp.scenarioBase, x.holding.currency) : 'n.d.'}</td>
                     <td className="num">{x.tp.ddm != null ? formatMoney(x.tp.ddm, x.holding.currency) : 'n.d.'}</td>
                     <td className="num"><strong>{x.tp.composite != null ? formatMoney(x.tp.composite, x.holding.currency) : 'n.d.'}</strong></td>
-                    <td className={x.tp.upside != null && x.tp.upside >= 0 ? 'num pos' : 'num neg'}>{x.tp.upside != null ? formatPct(x.tp.upside) : 'n.d.'}</td>
-                    <td>{x.tp.verdict}</td>
+                    <td className={`num ${signClass(x.tp.upside)}`}>{x.tp.upside != null ? formatPct(x.tp.upside) : 'n.d.'}</td>
+                    <td className={valuationVerdictClass(x.tp.verdict)}>{x.tp.verdict}</td>
                   </tr>
                 ))}
               </tbody>
@@ -167,7 +169,7 @@ export default async function Analisi() {
             return (
               <article key={x.holding.id}>
                 <h3>{x.holding.ticker} — {x.f?.name ?? x.holding.name ?? x.holding.ticker}</h3>
-                <p><strong>Verdetto: {a.valuation.verdict}</strong></p>
+                <p><strong>Verdetto: <span className={valuationVerdictClass(a.valuation.verdict)}>{a.valuation.verdict}</span></strong></p>
                 <h4>A. Valutazione multi-metodo</h4>
                 <table className="mbb">
                   <thead><tr><th>Metodo</th><th>Valore</th><th>Voto</th><th>Dettaglio</th></tr></thead>
@@ -327,10 +329,10 @@ export default async function Analisi() {
         ) : (
           <>
             <div className="kpi-grid">
-              <div className="kpi"><div className="label">Qualità Eccellente</div><div className="value">{checkup.qualityCounts.Eccellente}</div><div className="small">titoli</div></div>
-              <div className="kpi"><div className="label">Qualità Buono</div><div className="value">{checkup.qualityCounts.Buono}</div><div className="small">titoli</div></div>
-              <div className="kpi"><div className="label">Qualità Medio</div><div className="value">{checkup.qualityCounts.Medio}</div><div className="small">titoli</div></div>
-              <div className="kpi"><div className="label">Qualità Debole</div><div className="value">{checkup.qualityCounts.Debole}</div><div className="small">titoli{checkup.qualityCounts['n.d.'] > 0 ? ` · ${checkup.qualityCounts['n.d.']} n.d.` : ''}</div></div>
+              <div className="kpi"><div className="label">Qualità Eccellente</div><div className="value stat-good">{checkup.qualityCounts.Eccellente}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Buono</div><div className="value stat-good">{checkup.qualityCounts.Buono}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Medio</div><div className="value stat-warn">{checkup.qualityCounts.Medio}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Debole</div><div className="value stat-bad">{checkup.qualityCounts.Debole}</div><div className="small">titoli{checkup.qualityCounts['n.d.'] > 0 ? ` · ${checkup.qualityCounts['n.d.']} n.d.` : ''}</div></div>
             </div>
             <h3>Rischi principali</h3>
             {checkup.risks.length === 0 ? (
@@ -359,10 +361,10 @@ export default async function Analisi() {
                 {checkup.rows.map((r) => (
                   <tr key={r.holdingId}>
                     <td data-label="Titolo"><strong>{r.ticker}</strong></td>
-                    <td data-label="Valutazione">{r.verdict}</td>
-                    <td data-label="Qualità dividendo">{r.qualityScore != null ? `${r.qualityScore.toFixed(0)} / 100 — ${r.qualityVerdict}` : `n.d. — ${r.qualityVerdict}`}</td>
+                    <td data-label="Valutazione" className={valuationVerdictClass(r.verdict)}>{r.verdict}</td>
+                    <td data-label="Qualità dividendo" className={qualityVerdictClass(r.qualityVerdict)}>{r.qualityScore != null ? `${r.qualityScore.toFixed(0)} / 100 — ${r.qualityVerdict}` : `n.d. — ${r.qualityVerdict}`}</td>
                     <td data-label="Payout su EPS" className="num">{r.payoutEps != null ? formatPct(r.payoutEps) : 'n.d.'}</td>
-                    <td data-label="Tagli dividendo (10 anni)">{r.cuts10y.length > 0 ? `Sì (${r.cuts10y.join(', ')})` : 'No'}</td>
+                    <td data-label="Tagli dividendo (10 anni)" className={r.cuts10y.length > 0 ? 'stat-bad' : 'stat-good'}>{r.cuts10y.length > 0 ? `Sì (${r.cuts10y.join(', ')})` : 'No'}</td>
                     <td data-label="Beta 1 anno" className="num">{r.beta1y != null ? r.beta1y.toFixed(2) : 'n.d.'}</td>
                     <td data-label="Volatilità 1 anno" className="num">{r.volatility1y != null ? formatPct(r.volatility1y) : 'n.d.'}</td>
                   </tr>

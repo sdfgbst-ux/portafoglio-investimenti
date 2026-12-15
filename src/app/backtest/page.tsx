@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { formatPct } from '@/lib/format';
+import { signClass, qualityVerdictClass } from '@/lib/state-color';
 import { runBacktest } from '@/lib/backtest';
 import SignOutButton from '@/components/SignOutButton';
 
@@ -93,10 +94,10 @@ export default async function BacktestPage() {
                 {r.error && <><br /><span className="small">{r.error}</span></>}
               </td>
               <td className="num">{r.quality?.quality.score !== null && r.quality?.quality.score !== undefined ? `${Math.round(r.quality.quality.score)}/100` : 'n.d.'}</td>
-              <td>{r.quality?.quality.verdict ?? 'n.d.'}</td>
+              <td className={qualityVerdictClass(r.quality?.quality.verdict)}>{r.quality?.quality.verdict ?? 'n.d.'}</td>
               <td className="num">{r.quality ? `${r.quality.componentsAvailable}/4` : 'n.d.'}</td>
-              <td className="num">{r.totalReturn !== null ? formatPct(r.totalReturn.totalReturn) : 'n.d.'}</td>
-              <td className="num">{r.totalReturn !== null ? formatPct(r.totalReturn.priceReturn) : 'n.d.'}</td>
+              <td className={`num ${signClass(r.totalReturn?.totalReturn)}`}>{r.totalReturn !== null ? formatPct(r.totalReturn.totalReturn) : 'n.d.'}</td>
+              <td className={`num ${signClass(r.totalReturn?.priceReturn)}`}>{r.totalReturn !== null ? formatPct(r.totalReturn.priceReturn) : 'n.d.'}</td>
             </tr>
           ))}
           <tr>

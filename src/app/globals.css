@@ -37,6 +37,19 @@ h2.section-title { font-size: 17px; color: #0b2a4a; border-bottom: 2px solid #0b
 .neg { color: #b3261e; }
 
 
+/* Linguaggio di colore coerente per gli stati: verde = positivo, ambra = da
+   tenere d'occhio, rosso = negativo. Solo testo di stato (rendimenti,
+   verdetti, guardrail, passi fatti): mai titoli, link, sfondi o bordi.
+   .pos/.neg sopra sono alias storici degli stessi colori. */
+.stat-good { color: #0e7a4d; }
+
+
+.stat-bad { color: #b3261e; }
+
+
+.stat-warn { color: #8a6100; }
+
+
 table.mbb { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
 
 
@@ -110,6 +123,10 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
 .app-tabs a { font-size: 14px; color: #0b2a4a; text-decoration: none; font-weight: 600; white-space: nowrap; padding-bottom: 8px; border-bottom: 2px solid transparent; margin-bottom: -10px; }
 .app-tabs a:hover { text-decoration: underline; }
 .app-tabs a.active { border-bottom-color: #0b2a4a; font-weight: 700; }
+
+/* Barra di navigazione in basso: solo su telefono (vedi blocco mobile). */
+.app-tabs-bottom { display: none; }
+
 .app-links { font-size: 13px; color: #6b7684; margin: 4px 0 8px; }
 .app-links a { color: #0b2a4a; }
 
@@ -133,7 +150,7 @@ section[id] { scroll-margin-top: 64px; }
 /* Telefono: layout compatto, tabelle con scorrimento orizzontale, KPI su 2 colonne. */
 @media (max-width: 640px) {
   main.container {
-    padding: 16px 16px 48px;
+    padding: 16px 16px 96px;
   }
 
   h1 {
@@ -170,10 +187,36 @@ section[id] { scroll-margin-top: 64px; }
   table.mbb.cards-mobile td::before { content: attr(data-label); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7684; font-weight: 600; text-align: left; flex-shrink: 0; }
   table.mbb.cards-mobile td.num { text-align: right; }
 
-  .section-nav { flex-wrap: wrap; overflow-x: visible; padding: 10px 4px; }
+  /* Telefono: le schede in alto spariscono, compare la barra fissa in basso. */
+  .app-tabs { display: none; }
 
-  .app-tabs { flex-wrap: wrap; overflow-x: visible; padding: 10px 4px; gap: 4px 20px; }
-  .app-tabs a { margin-bottom: 0; padding-bottom: 4px; }
+  .app-tabs-bottom {
+    display: flex;
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 50;
+    background: #ffffff;
+    border-top: 1px solid #e3e8ee;
+    padding: 0 4px calc(8px + env(safe-area-inset-bottom, 0px));
+  }
+  .app-tabs-bottom a {
+    flex: 1 1 0;
+    min-width: 0;
+    text-align: center;
+    font-size: 11px;
+    color: #0b2a4a;
+    text-decoration: none;
+    font-weight: 600;
+    white-space: nowrap;
+    padding: 12px 2px 8px;
+    border-top: 2px solid transparent;
+  }
+  .app-tabs-bottom a:hover { text-decoration: underline; }
+  .app-tabs-bottom a.active { border-top-color: #0b2a4a; font-weight: 700; }
+
+  .section-nav { flex-wrap: wrap; overflow-x: visible; padding: 10px 4px; }
 
   .month-grid { grid-template-columns: 1fr 1fr; }
 

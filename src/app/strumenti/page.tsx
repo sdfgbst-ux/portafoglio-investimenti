@@ -47,11 +47,11 @@ export default async function Strumenti() {
       <section>
         <h2 className="section-title">Guardrail di costruzione</h2>
         {guardrailBreaches.length === 0 ? (
-          <p className="small">Tutti i guardrail rispettati: nessuna posizione oltre il {guardrailThresholds.maxPositionWeight}% del portafoglio, nessun settore oltre il {guardrailThresholds.maxSectorWeight}%, nessun titolo che paga dividendi sotto il rendimento minimo del {guardrailThresholds.minYield}%. Il controllo gira ogni mattina alle 07:25 e segnala i superamenti negli Avvisi.</p>
+          <p className="small"><span className="stat-good">Tutti i guardrail rispettati</span>: nessuna posizione oltre il {guardrailThresholds.maxPositionWeight}% del portafoglio, nessun settore oltre il {guardrailThresholds.maxSectorWeight}%, nessun titolo che paga dividendi sotto il rendimento minimo del {guardrailThresholds.minYield}%. Il controllo gira ogni mattina alle 07:25 e segnala i superamenti negli Avvisi.</p>
         ) : (
           <ul>
             {guardrailBreaches.map((b, i) => (
-              <li key={`${b.kind}-${b.ticker}-${i}`}>{b.message}</li>
+              <li key={`${b.kind}-${b.ticker}-${i}`}><span className="stat-bad">{b.message}</span></li>
             ))}
           </ul>
         )}

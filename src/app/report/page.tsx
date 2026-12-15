@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { createClient } from '@/lib/supabase/server';
 import { formatMoney, formatPct } from '@/lib/format';
+import { signClass, valuationVerdictClass } from '@/lib/state-color';
 import { holdingCost, holdingValue, holdingReturnPct } from '@/lib/calculations';
 import { fetchFundamentals } from '@/lib/fundamentals';
 import { computeTeamPrice } from '@/lib/team-pricing';
@@ -287,8 +288,8 @@ export default async function ReportPage({ searchParams }: { searchParams?: { mo
                   <td className="num">{x.tp.scenarioBase != null ? formatMoney(x.tp.scenarioBase, x.holding.currency) : 'n.d.'}</td>
                   <td className="num">{x.tp.ddm != null ? formatMoney(x.tp.ddm, x.holding.currency) : 'n.d.'}</td>
                   <td className="num"><strong>{x.tp.composite != null ? formatMoney(x.tp.composite, x.holding.currency) : 'n.d.'}</strong></td>
-                  <td className="num">{x.tp.upside != null ? formatPct(x.tp.upside) : 'n.d.'}</td>
-                  <td>{x.tp.verdict}</td>
+                  <td className={`num ${signClass(x.tp.upside)}`}>{x.tp.upside != null ? formatPct(x.tp.upside) : 'n.d.'}</td>
+                  <td className={valuationVerdictClass(x.tp.verdict)}>{x.tp.verdict}</td>
                 </tr>
               ))}
             </tbody>
