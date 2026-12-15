@@ -28,6 +28,18 @@ export interface Fundamentals {
   dividendGrowth5y: number | null;
   dividendStreakYears: number;
   dividendEvents: { date: string; amount: number }[];
+  // Chiusure giornaliere degli ultimi 3 anni (data ISO, close): riusano la
+  // stessa fetch Yahoo a 11 anni qui sopra, senza richieste aggiuntive.
+  // Servono al calcolo del rischio (beta, volatilità, drawdown, medie mobili)
+  // in src/lib/risk.ts. I rendimenti giornalieri si derivano da queste.
+  closes3y: { date: string; close: number }[];
+  // Ultima chiusura di ogni anno solare presente nella serie (max 11 anni):
+  // serve al P/E storico e allo yield storico di fine anno in
+  // src/lib/stock-analysis.ts. Anche queste riusano la stessa fetch.
+  yearEndCloses: { year: number; close: number }[];
+  // Ultime 30 chiusure giornaliere reali (per la sparkline in Posizioni).
+  // Vuoto se Yahoo non restituisce chiusure: mai inventato.
+  closes30: { date: string; close: number }[];
 }
 
 const UA = { 'User-Agent': 'Mozilla/5.0' };
@@ -58,6 +70,19 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
   const closes: (number | null)[] = result.indicators?.quote?.[0]?.close ?? [];
   const series = timestamps.map((t: number, i: number) => ({ t, close: closes[i] })).filter((p: { t: number; close: number | null }) => typeof p.close === 'number' && p.close > 0) as { t: number; close: number }[];
   if (series.length === 0) return null;
+  // Chiusure degli ultimi 3 anni, dalla stessa serie (nessun fetch in più).
+  const threeYearsAgoSec = nowSec - 3 * 365 * 24 * 60 * 60;
+  const closes3y = series
+    .filter((p) => p.t >= threeYearsAgoSec)
+    .map((p) => ({ date: new Date(p.t * 1000).toISOString().slice(0, 10), close: p.close }));
+  // Ultima chiusura per anno solare (per P/E e yield storici di fine anno).
+  const yearEndByYear = new Map<number, number>();
+  for (const p of series) {
+    yearEndByYear.set(new Date(p.t * 1000).getUTCFullYear(), p.close);
+  }
+  const yearEndCloses = [...yearEndByYear.entries()]
+    .map(([year, close]) => ({ year, close }))
+    .sort((a, b) => a.year - b.year);
   const lastClose = series[series.length - 1].close;
   const price = typeof meta.regularMarketPrice === 'number' && meta.regularMarketPrice > 0 ? meta.regularMarketPrice : lastClose;
   const closeAtOrBefore = (targetSec: number): number | null => {
@@ -114,5 +139,8 @@ export async function fetchFundamentals(symbolRaw: string): Promise<Fundamentals
     dividendGrowth5y,
     dividendStreakYears,
     dividendEvents,
+    closes3y,
+    yearEndCloses,
+    closes30: series.slice(-30).map((p) => ({ date: new Date(p.t * 1000).toISOString().slice(0, 10), close: p.close })),
   };
 }

@@ -10,13 +10,14 @@ import DividendForm from '@/components/DividendForm';
 import ClosedHoldingForm from '@/components/ClosedHoldingForm';
 import DividendExport from '@/components/DividendExport';
 import SignOutButton from '@/components/SignOutButton';
-import HoldingActions from '@/components/HoldingActions';
 import DeleteButton from '@/components/DeleteButton';
 import CompanyDataForm from '@/components/CompanyDataForm';
 import RefreshButton from '@/components/RefreshButton';
 import WatchlistForm from '@/components/WatchlistForm';
 import Chart from '@/components/Chart';
 import { fetchFundamentals } from '@/lib/fundamentals';
+import { fetchEdgarFacts } from '@/lib/edgar';
+import { analyzeStock, analyzePortfolio } from '@/lib/stock-analysis';
 import AllocationChart from '@/components/AllocationChart'; import DividendsChart from '@/components/DividendsChart';
 import { computeTeamPrice } from '@/lib/team-pricing';
 import { BENCHMARKS, DEFAULT_BENCHMARK, benchmarkName } from '@/lib/benchmarks';
@@ -32,7 +33,11 @@ import { checkGuardrails, DEFAULT_GUARDRAILS } from '@/lib/guardrails';
 import { computeGoal } from '@/lib/goals';
 import ImportCsv from '@/components/ImportCsv';
 import { computeDividendQuality } from '@/lib/dividend-quality';
+import { buildCheckup } from '@/lib/checkup';
 import { computeProjection } from '@/lib/projection';
+import PositionsTable from '@/components/PositionsTable';
+import OrdersList, { type RebalanceOrder } from '@/components/OrdersList';
+import NewsList from '@/components/NewsList';
 
 export default async function Dashboard({ searchParams }: { searchParams?: { add?: string; name?: string } }) {
   const addTicker = (searchParams?.add ?? '').trim().toUpperCase();
@@ -148,7 +153,7 @@ export default async function Dashboard({ searchParams }: { searchParams?: { add
   }
   const hasVerifiedPrice = rows.some((r) => r.value != null);
   const totalRet = hasVerifiedPrice && totalCost > 0 ? (totalValue + totalDivs - totalCost) / totalCost : null;
-  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; try { const benchRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(benchmarkSymbol)}?range=3mo&interval=1d`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0, target: (r as any).target_allocation ?? null, sector: (r as any).sector ?? null })).filter((item) => item.value > 0);
+  const chartData = snapshotsList.map((s) => ({ date: s.snapshot_date, value: Number(s.total_value_eur) })); let benchmarkData: { date: string; value: number }[] = []; let portRet90: number | null = null; let benchRet: number | null = null; let benchCloses3y: { date: string; close: number }[] = []; try { const benchRes = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(benchmarkSymbol)}?range=3y&interval=1d`, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; PortafoglioInvestimenti/1.0)' }, next: { revalidate: 3600 } }); if (benchRes.ok) { const benchJson = await benchRes.json(); const benchResult = benchJson?.chart?.result?.[0]; const benchTimestamps: number[] = benchResult?.timestamp ?? []; const benchCloses: (number | null)[] = benchResult?.indicators?.quote?.[0]?.close ?? []; const benchByDate = new Map<string, number>(); benchTimestamps.forEach((ts, i) => { const c = benchCloses[i]; if (c != null) benchByDate.set(new Date(ts * 1000).toISOString().slice(0, 10), c); }); benchCloses3y = [...benchByDate.entries()].map(([date, close]) => ({ date, close })).sort((a, b) => a.date.localeCompare(b.date)); benchmarkData = chartData.map((d) => { let best: number | null = null; let bestDate = ''; for (const [dt, v] of benchByDate) { if (dt <= d.date && dt >= bestDate) { best = v; bestDate = dt; } } return best == null ? null : { date: d.date, value: best }; }).filter((x): x is { date: string; value: number } => x != null); if (benchmarkData.length > 1 && chartData.length > 1) { benchRet = benchmarkData[benchmarkData.length - 1].value / benchmarkData[0].value - 1; portRet90 = chartData[chartData.length - 1].value / chartData[0].value - 1; } } } catch { benchmarkData = []; } const dividendsEurByYear: Record<string, number> = {}; for (const d of dividendsList) { const y = String(d.payment_date).slice(0, 4); const eur = toEur(Number(d.amount ?? 0), d.currency); if (eur != null) dividendsEurByYear[y] = (dividendsEurByYear[y] ?? 0) + eur; } const dividendsChartData = Object.entries(dividendsEurByYear).map(([year, total]) => ({ year: Number(year), total })).sort((a, b) => a.year - b.year); const allocationItems = rows.filter((r) => r.value != null).map((r) => ({ label: r.ticker, value: toEur(r.value as number, r.current_price_currency ?? r.currency) ?? 0, target: (r as any).target_allocation ?? null, sector: (r as any).sector ?? null })).filter((item) => item.value > 0);
   const { data: watchlistRows } = await supabase.from('watchlist').select('*').eq('user_id', user.id).order('ticker');
   const watchlistList = watchlistRows ?? [];
   const { data: alertRows } = await supabase.from('alerts').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(10);
@@ -197,6 +202,93 @@ const qualityList = fundamentalsList.map((x) => ({
     fcf: x.cd?.fcf != null ? Number(x.cd.fcf) : null,
   }),
 }));
+// Scheda titolo (analisi approfondita, specifica §3): valutazione multi-metodo,
+// qualità 5 anni, sicurezza del dividendo, rischio. EDGAR solo per i ticker
+// USA (senza suffisso di borsa: KO, MSFT, JNJ); i titoli UE usano i dati
+// compagnia (bilancio/manuale, ultimo anno) e il resto è n.d.
+const edgarList = await Promise.all(holdingsList.map(async (h) => ({
+  ticker: h.ticker,
+  facts: !h.ticker.includes('.') ? await fetchEdgarFacts(h.ticker) : null,
+})));
+const edgarByTicker = new Map(edgarList.map((e) => [e.ticker, e.facts]));
+const analysisList = fundamentalsList.map((x) => {
+  const tp = teamPricingList.find((t) => t.holding.id === x.holding.id)?.tp;
+  return {
+    holding: x.holding,
+    f: x.f,
+    a: analyzeStock({
+      ticker: x.holding.ticker,
+      fundamentals: x.f,
+      edgar: edgarByTicker.get(x.holding.ticker) ?? null,
+      companyData: x.cd
+        ? {
+            eps: x.cd.eps != null ? Number(x.cd.eps) : null,
+            fcf: x.cd.fcf != null ? Number(x.cd.fcf) : null,
+            totalDebt: x.cd.total_debt != null ? Number(x.cd.total_debt) : null,
+            sourceName: x.cd.source_name ?? null,
+            verifiedAt: x.cd.verified_at ?? null,
+          }
+        : null,
+      teamPrice: tp ?? computeTeamPrice({
+        price: x.f?.price ?? null,
+        ttmDividend: x.f?.ttmDividend ?? null,
+        dividendEvents: x.f?.dividendEvents ?? [],
+        consensusTarget: null,
+        scenarioBase: null,
+        low52: x.f?.low52 ?? null,
+        high52: x.f?.high52 ?? null,
+      }),
+      benchmarkCloses: benchCloses3y,
+      benchmarkName: benchmarkLabel,
+    }),
+  };
+});
+// Analisi di portafoglio: beta ponderato, correlazioni, concentrazione, stress test.
+const portfolioAnalysis = holdingsList.length > 0
+  ? analyzePortfolio(fundamentalsList.map((x) => {
+      const a = analysisList.find((y) => y.holding.id === x.holding.id)?.a;
+      const valueEur = valueEurByHoldingId.get(x.holding.id) ?? 0;
+      const annualDivEur = x.f ? (toEur(x.f.ttmDividend * Number(x.holding.quantity ?? 0), x.f.currency || x.holding.currency) ?? 0) : 0;
+      return {
+        ticker: x.holding.ticker,
+        valueEur,
+        beta1y: a?.risk.beta1y ?? null,
+        yield: x.f?.dividendYield ?? null,
+        annualDividendsEur: annualDivEur,
+        closes3y: x.f?.closes3y ?? [],
+      };
+    }))
+  : null;
+// Check-up portafoglio (Fase 2, punto 1): riusa analysisList e qualityList
+// già calcolati sopra — nessun nuovo fetch, nessun ricalcolo. Le regole del
+// riepilogo (soglie e testi) stanno in src/lib/checkup.ts (buildCheckup).
+const checkup = buildCheckup(
+  analysisList.map((x) => {
+    const q = qualityList.find((y) => y.holding.id === x.holding.id)?.q ?? null;
+    const valueEur = valueEurByHoldingId.get(x.holding.id) ?? 0;
+    const totalEur = portfolioAnalysis?.totalValueEur ?? 0;
+    return {
+      holdingId: x.holding.id,
+      ticker: x.holding.ticker,
+      verdict: x.a.valuation.verdict,
+      qualityScore: q?.score ?? null,
+      qualityVerdict: q?.verdict ?? 'n.d.',
+      payoutEps: x.a.dividendSafety.payoutEps,
+      cuts10y: x.a.dividendSafety.cuts10y,
+      growth5y: x.a.dividendSafety.growth5y,
+      beta1y: x.a.risk.beta1y,
+      volatility1y: x.a.risk.volatility1y,
+      weight: totalEur > 0 ? valueEur / totalEur : null,
+    };
+  }),
+  portfolioAnalysis?.topTicker != null
+    ? { ticker: portfolioAnalysis.topTicker, weight: portfolioAnalysis.topWeight }
+    : null,
+);
+// Formattazione per le tabelle della scheda titolo.
+const fmtMld = (v: number | null, cur: string) => (v == null ? 'n.d.' : `${(v / 1e9).toFixed(2)} mld ${cur}`);
+const fmtX = (v: number | null) => (v == null ? 'n.d.' : `${v.toFixed(1)}x`);
+const voteLabel = (v: string) => (v === 'sconto' ? 'A sconto' : v === 'premio' ? 'A premio' : v === 'in linea' ? 'In linea' : 'n.d.');
 // Crescita media ponderata dei dividendi (per la proiezione).
 const weightedGrowthNum = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendGrowth5y != null ? x.f.dividendGrowth5y * (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
 const weightedGrowthDen = fundamentalsList.reduce((acc, x) => acc + (x.f?.dividendGrowth5y != null ? (valueEurByHoldingId.get(x.holding.id) ?? 0) : 0), 0);
@@ -240,6 +332,33 @@ const rebalancePlan = allocationItems.filter((i) => i.target != null && totalAll
   const delta = desired - i.value;
   return { label: i.label, actual, target: Number(i.target), delta };
 }).filter((p) => Math.abs(p.delta) >= 100 && Math.abs(p.actual - p.target) > 1);
+// Lista ordini dal ribilanciamento (Fase 2, punto 2): traduce ogni voce del
+// piano in un ordine stimato al prezzo corrente verificato. Riusa il piano
+// esistente senza toccarne soglie o delta. Quantità = |delta EUR| / prezzo
+// corrente in EUR (per i titoli in valuta estera il prezzo è convertito con
+// i cambi già disponibili in pagina); arrotondata per difetto a azioni intere.
+// Prezzo non verificato -> riga 'n.d.', esclusa dai totali. Quantità 0 ->
+// riga saltata (delta troppo piccolo per un'azione intera).
+const ordersList: RebalanceOrder[] = rebalancePlan.map((p) => {
+  const r = rows.find((x) => x.ticker === p.label);
+  const price = r?.current_price ?? null;
+  const priceCurrency = r?.current_price_currency ?? r?.currency ?? 'EUR';
+  const priceEur = price != null ? toEur(price, priceCurrency) : null;
+  const quantity = priceEur != null && priceEur > 0 ? Math.floor(Math.abs(p.delta) / priceEur) : null;
+  return {
+    ticker: p.label,
+    name: r?.name ?? null,
+    side: p.delta > 0 ? 'Acquista' : 'Vendi',
+    deltaEur: Math.abs(p.delta),
+    price,
+    priceCurrency,
+    priceEur,
+    quantity,
+    estimatedEur: quantity != null && priceEur != null ? quantity * priceEur : null,
+  };
+});
+const ordersSkipped = ordersList.filter((o) => o.quantity === 0);
+const ordersReady = ordersList.filter((o) => o.quantity !== 0);
 // Guardrail di costruzione: soglie dell'utente (predefinite 25% / 40% / 2%).
 const guardrailThresholds = {
   maxPositionWeight: Number((profile as any)?.max_position_weight ?? DEFAULT_GUARDRAILS.maxPositionWeight),
@@ -297,6 +416,33 @@ const exportSections = [
     { title: 'Rendimento per anno', headers: ['Anno', 'Valore inizio EUR', 'Valore fine EUR', 'Dividendi EUR', 'Rendimento %'], rows: yearlyReturn.map((y) => [y.year, y.startValue, y.endValue, y.dividends, y.ret != null ? (y.ret * 100).toFixed(2) : '']) },
     { title: 'Watchlist', headers: ['Titolo', 'Nome', 'Prezzo', 'Rendimento dividendo %'], rows: watchlistFundamentals.map((x) => [x.w.ticker, x.w.name ?? x.f?.name ?? '', x.f?.price ?? '', x.f?.dividendYield != null ? (x.f.dividendYield * 100).toFixed(2) : '']) },
   ];
+  // Righe della tabella Posizioni (con sparkline a 30 giorni da Yahoo).
+  const positionsRows = rows.map((r) => ({
+    id: r.id,
+    ticker: r.ticker,
+    name: r.name ?? null,
+    quantity: r.quantity,
+    average_price: r.average_price,
+    currency: r.currency,
+    current_price: r.current_price,
+    current_price_currency: r.current_price_currency ?? null,
+    value: r.value,
+    ret: r.ret,
+    currencyMismatch: currencyMismatch(r.currency, r.current_price_currency ?? r.currency),
+    closes30: fundamentalsList.find((x) => x.holding.id === r.id)?.f?.closes30 ?? [],
+  }));
+  // Griglia mensile del calendario dividendi: i prossimi 12 mesi solari.
+  const monthNames = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre', 'Ottobre', 'Novembre', 'Dicembre'];
+  const calendarMonths = Array.from({ length: 12 }, (_, i) => {
+    const d = new Date(new Date().getFullYear(), new Date().getMonth() + i, 1);
+    return { key: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`, label: monthNames[d.getMonth()], year: d.getFullYear() };
+  });
+  const calendarByMonth = new Map<string, typeof dividendCalendar>();
+  for (const e of dividendCalendar) {
+    const k = e.date.slice(0, 7);
+    if (!calendarByMonth.has(k)) calendarByMonth.set(k, []);
+    calendarByMonth.get(k)!.push(e);
+  }
   return (
     <main className="container">
       <h1>Il mio portafoglio</h1>
@@ -319,9 +465,26 @@ const exportSections = [
       {totalsPartial && <p className="small">Alcuni totali sono parziali: manca un cambio per una valuta.</p>}
       <RefreshButton />{' '}
       <Link href="/report">Report PDF</Link>{' '}
+      <Link href="/backtest">Track record del metodo</Link>{' '}
       <ExportButton filename="portafoglio.csv" sections={exportSections} />{' '}
       <BenchmarkForm current={benchmarkSymbol} />
       <p className="small">Prezzi: Yahoo Finance. Cambi: Frankfurter (BCE). Notizie: Google News RSS.</p>
+      <nav className="section-nav" aria-label="Sezioni della pagina">
+        <a href="#andamento">Andamento</a>
+        <a href="#fondamentali">Fondamentali</a>
+        <a href="#qualita">Qualità</a>
+        <a href="#prezzo-team">Prezzo team</a>
+        <a href="#check-up">Check-up</a>
+        <a href="#posizioni">Posizioni</a>
+        <a href="#ordini">Ordini</a>
+        <a href="#watchlist">Watchlist</a>
+        <a href="#calendario">Calendario</a>
+        <a href="#dividendi">Dividendi</a>
+        <a href="#fiscalita">Fiscalità</a>
+        <a href="#obiettivi">Obiettivi</a>
+        <a href="#proiezione">Proiezione</a>
+        <a href="#notizie">Notizie</a>
+      </nav>
       <section>
         <h2 className="section-title">Avvisi{unreadAlerts > 0 ? ` (${unreadAlerts} nuovi)` : ''}</h2>
         {alertsList.length === 0 ? (
@@ -339,7 +502,7 @@ const exportSections = [
           </>
         )}
       </section>
-      <section>
+      <section id="andamento">
         <h2 className="section-title">Andamento — storico</h2>
         {chartData.length > 0 ? <Chart data={chartData} benchmark={benchmarkData} benchmarkName={benchmarkLabel} /> : <p>Ancora nessuno storico: lo storico compare quando il portafoglio ha almeno una posizione con prezzo verificato.</p>}
       {chartData.length > 0 && (
@@ -352,7 +515,7 @@ const exportSections = [
       )}
         <p className="small">Ultimo aggiornamento: {chartData.length > 0 ? chartData[chartData.length - 1].date : '—'} · {chartData.length} giorni registrati (ultimi 90) · Storico ricostruito dai prezzi reali Yahoo Finance, con cambi reali BCE.</p>{portRet90 != null && benchRet != null && (<p className="benchmark-note">Negli ultimi 90 giorni: portafoglio <strong>{portRet90 >= 0 ? '+' : ''}{formatPct(portRet90)}</strong> · {benchmarkLabel} <strong>{benchRet >= 0 ? '+' : ''}{formatPct(benchRet)}</strong> · Differenza <strong>{portRet90 - benchRet >= 0 ? '+' : ''}{formatPct(portRet90 - benchRet)}</strong></p>)}
       </section>
-      <section>
+      <section id="fondamentali">
         <h2 className="section-title">Fondamentali del portafoglio</h2>
         {fundamentalsList.length === 0 ? (
           <p>I fondamentali appaiono aggiungendo la prima posizione (es. PST.MI). I dati di prova con storico e fondamentali sono sull'account andycosta6019@gmail.com.</p>
@@ -364,24 +527,24 @@ const exportSections = [
               <div className="kpi"><div className="label">Rendimento 90 giorni</div><div className="value">{portRet90 != null ? formatPct(portRet90) : 'n.d.'}</div></div>
               <div className="kpi"><div className="label">{benchmarkLabel} (90 gg)</div><div className="value">{benchRet != null ? formatPct(benchRet) : 'n.d.'}</div></div>
             </div>
-            <table className="mbb">
+            <table className="mbb cards-mobile">
               <thead><tr><th>Titolo</th><th>Prezzo</th><th>1 mese</th><th>3 mesi</th><th>Min 52s</th><th>Max 52s</th><th>Div. 12m</th><th>Rendimento</th><th>Cresc. div. 5a</th><th>FCF</th><th>EPS</th><th>Debito</th><th>Target consenso</th></tr></thead>
               <tbody>
                 {fundamentalsList.map((x) => (
                   <tr key={x.holding.id}>
-                    <td><strong>{x.holding.ticker}</strong><br /><span className="small">{x.f?.name ?? x.holding.ticker}</span></td>
-                    <td>{x.f ? formatMoney(x.f.price, x.f.currency || 'EUR') : 'n.d.'}</td>
-                    <td><span className={x.f?.change1m != null && x.f.change1m >= 0 ? 'pos' : 'neg'}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
-                    <td><span className={x.f?.change3m != null && x.f.change3m >= 0 ? 'pos' : 'neg'}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
-                    <td>{x.f?.low52 != null ? formatMoney(x.f.low52, x.f.currency || 'EUR') : 'n.d.'}</td>
-                    <td>{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
-                    <td>{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
-                    <td>{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
-                    <td>{x.f?.dividendGrowth5y != null ? formatPct(x.f.dividendGrowth5y) : 'n.d.'}</td>
-                    <td>{x.cd?.fcf != null ? formatMoney(Number(x.cd.fcf), 'EUR') : 'n.d.'}</td>
-                    <td>{x.cd?.eps ?? 'n.d.'}</td>
-                    <td>{x.cd?.total_debt != null ? formatMoney(Number(x.cd.total_debt), 'EUR') : 'n.d.'}</td>
-                    <td>{x.cd?.consensus_target != null ? formatMoney(Number(x.cd.consensus_target), x.holding.currency) : 'n.d.'}</td>
+                    <td data-label="Titolo"><strong>{x.holding.ticker}</strong><br /><span className="small">{x.f?.name ?? x.holding.ticker}</span></td>
+                    <td data-label="Prezzo">{x.f ? formatMoney(x.f.price, x.f.currency || 'EUR') : 'n.d.'}</td>
+                    <td data-label="1 mese"><span className={x.f?.change1m != null && x.f.change1m >= 0 ? 'pos' : 'neg'}>{x.f?.change1m != null ? formatPct(x.f.change1m) : 'n.d.'}</span></td>
+                    <td data-label="3 mesi"><span className={x.f?.change3m != null && x.f.change3m >= 0 ? 'pos' : 'neg'}>{x.f?.change3m != null ? formatPct(x.f.change3m) : 'n.d.'}</span></td>
+                    <td data-label="Min 52s">{x.f?.low52 != null ? formatMoney(x.f.low52, x.f.currency || 'EUR') : 'n.d.'}</td>
+                    <td data-label="Max 52s">{x.f?.high52 != null ? formatMoney(x.f.high52, x.f.currency || 'EUR') : 'n.d.'}</td>
+                    <td data-label="Div. 12m">{x.f ? formatMoney(x.f.ttmDividend, x.f.currency || 'EUR') : 'n.d.'}</td>
+                    <td data-label="Rendimento">{x.f?.dividendYield != null ? formatPct(x.f.dividendYield) : 'n.d.'}</td>
+                    <td data-label="Cresc. div. 5a">{x.f?.dividendGrowth5y != null ? formatPct(x.f.dividendGrowth5y) : 'n.d.'}</td>
+                    <td data-label="FCF">{x.cd?.fcf != null ? formatMoney(Number(x.cd.fcf), 'EUR') : 'n.d.'}</td>
+                    <td data-label="EPS">{x.cd?.eps ?? 'n.d.'}</td>
+                    <td data-label="Debito">{x.cd?.total_debt != null ? formatMoney(Number(x.cd.total_debt), 'EUR') : 'n.d.'}</td>
+                    <td data-label="Target consenso">{x.cd?.consensus_target != null ? formatMoney(Number(x.cd.consensus_target), x.holding.currency) : 'n.d.'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -390,7 +553,7 @@ const exportSections = [
           </>
         )}
       </section>
-      <section>
+      <section id="qualita">
         <h2 className="section-title">Qualità del dividendo</h2>
         {qualityList.length === 0 ? (
           <p className="small">Il punteggio di qualità appare con la prima posizione: crescita del dividendo a 5 anni, anni consecutivi di crescita, payout su EPS e debito su FCF, da dati reali.</p>
@@ -416,7 +579,7 @@ const exportSections = [
           </>
         )}
       </section>
-      <section>
+      <section id="prezzo-team">
         <h2 className="section-title">Prezzo obiettivo del team</h2>
         {teamPricingList.length === 0 ? (
           <p className="small">Il prezzo obiettivo del team appare con la prima posizione.</p>
@@ -444,25 +607,225 @@ const exportSections = [
         )}
       </section>
       <section>
-        <h2 className="section-title">Posizioni</h2>
-        {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : (
-          <table className="mbb">
-            <thead><tr><th>Titolo</th><th className="num">Qtà</th><th className="num">Prezzo medio</th><th className="num">Attuale</th><th className="num">Valore</th><th className="num">Rend.</th><th>Azioni</th></tr></thead>
-            <tbody>
-              {rows.map((r) => (
-                <tr key={r.id}>
-                  <td><strong>{r.ticker}</strong><br /><span className="small">{r.name}</span>{currencyMismatch(r.currency, r.current_price_currency ?? r.currency) ? <><br /><span className="small">Valuta del prezzo diversa dalla valuta della posizione.</span></> : null}</td>
-                  <td className="num">{r.quantity}</td>
-                  <td className="num">{formatMoney(r.average_price, r.currency)}</td>
-                  <td className="num">{r.value != null ? formatMoney(r.current_price, r.current_price_currency ?? r.currency) : '—'}</td>
-                  <td className="num">{r.value != null ? formatMoney(r.value, r.currency) : '—'}</td>
-                  <td className={r.ret != null && r.ret >= 0 ? 'num pos' : 'num neg'}>{r.ret != null ? formatPct(r.ret) : '—'}</td>
-                  <td><HoldingActions holding={r} /></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+        <h2 className="section-title">Scheda titolo — analisi approfondita</h2>
+        {analysisList.length === 0 ? (
+          <p className="small">La scheda titolo appare con la prima posizione: valutazione multi-metodo (P/E, rendimento dividendo, DDM, obiettivo team), qualità a 5 anni, sicurezza del dividendo e rischio (beta, volatilità, drawdown, medie mobili). Solo dati verificabili: dove mancano, &quot;n.d.&quot;.</p>
+        ) : (
+          analysisList.map((x) => {
+            const a = x.a;
+            const cur = x.f?.currency || x.holding.currency || 'EUR';
+            return (
+              <article key={x.holding.id}>
+                <h3>{x.holding.ticker} — {x.f?.name ?? x.holding.name ?? x.holding.ticker}</h3>
+                <p><strong>Verdetto: {a.valuation.verdict}</strong></p>
+                <h4>A. Valutazione multi-metodo</h4>
+                <table className="mbb">
+                  <thead><tr><th>Metodo</th><th>Valore</th><th>Voto</th><th>Dettaglio</th></tr></thead>
+                  <tbody>
+                    {a.valuation.methods.map((m) => (
+                      <tr key={m.label}>
+                        <td><strong>{m.label}</strong></td>
+                        <td>{m.value}</td>
+                        <td>{voteLabel(m.vote)}</td>
+                        <td className="small">{m.detail}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="small">Verdetto solo se almeno 3 metodi su 4 concordano (soglie: upside oltre +10% sottovalutato, tra −10% e +10% equo, sotto −10% sopravvalutato per DDM e team; P/E e rendimento votano a sconto / in linea / a premio con ±10% da mediana/media). Fonte: {a.valuation.source}. Non è consulenza finanziaria.</p>
+                <h4>B. Qualità — 5 anni</h4>
+                {a.quality.years.length === 0 ? (
+                  a.quality.manualLatest ? (
+                    <>
+                      <table className="mbb">
+                        <thead><tr><th>Anno</th><th className="num">EPS</th><th className="num">FCF</th><th className="num">Debito</th><th>Fonte</th></tr></thead>
+                        <tbody>
+                          <tr>
+                            <td>Ultimo anno</td>
+                            <td className="num">{a.quality.manualLatest.eps != null ? a.quality.manualLatest.eps.toFixed(2) : 'n.d.'}</td>
+                            <td className="num">{fmtMld(a.quality.manualLatest.fcf, cur)}</td>
+                            <td className="num">{fmtMld(a.quality.manualLatest.totalDebt, cur)}</td>
+                            <td className="small">{a.quality.manualLatest.sourceName ?? 'Dati compagnia'}{a.quality.manualLatest.verifiedAt ? ` · verificato il ${new Date(a.quality.manualLatest.verifiedAt).toLocaleDateString('it-IT')}` : ''}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <p className="small">Serie 5 anni n.d.: ROE, margine operativo, ricavi e trend servono i dati EDGAR (titoli USA) o un bilancio caricato con più anni.</p>
+                    </>
+                  ) : (
+                    <p className="small">n.d. — servono i dati EDGAR (titoli USA) o un bilancio caricato (titoli UE) con EPS, FCF e debito.</p>
+                  )
+                ) : (
+                  <>
+                    <table className="mbb">
+                      <thead><tr><th>Anno</th><th className="num">ROE</th><th className="num">Marg. operativo</th><th className="num">Ricavi</th><th className="num">EPS</th><th className="num">OCF</th><th className="num">Capex</th><th className="num">FCF</th><th className="num">Debito</th><th className="num">Debito / FCF</th></tr></thead>
+                      <tbody>
+                        {a.quality.years.map((y) => (
+                          <tr key={y.fy}>
+                            <td><strong>{y.fy}</strong>{y.suspicious.length > 0 ? ' *' : ''}</td>
+                            <td className="num">{y.roe != null ? formatPct(y.roe) : 'n.d.'}</td>
+                            <td className="num">{y.opMargin != null ? formatPct(y.opMargin) : 'n.d.'}</td>
+                            <td className="num">{fmtMld(y.revenues, cur)}</td>
+                            <td className="num">{y.eps != null ? y.eps.toFixed(2) : 'n.d.'}</td>
+                            <td className="num">{fmtMld(y.ocf, cur)}</td>
+                            <td className="num">{fmtMld(y.capex, cur)}</td>
+                            <td className="num">{fmtMld(y.fcf, cur)}</td>
+                            <td className="num">{fmtMld(y.debt, cur)}</td>
+                            <td className="num">{fmtX(y.debtFcf)}</td>
+                          </tr>
+                        ))}
+                        <tr>
+                          <td><strong>Mediana 5a</strong></td>
+                          <td className="num">{a.quality.roeMedian != null ? formatPct(a.quality.roeMedian) : 'n.d.'}</td>
+                          <td className="num">{a.quality.opMarginMedian != null ? formatPct(a.quality.opMarginMedian) : 'n.d.'}</td>
+                          <td className="num" colSpan={7}>CAGR ricavi 5a: {a.quality.revenueCagr != null ? formatPct(a.quality.revenueCagr) : 'n.d.'} · CAGR EPS 5a: {a.quality.epsCagr != null ? formatPct(a.quality.epsCagr) : 'n.d.'}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                    <p className="small">Fonte: {a.quality.source} (anni fiscali 10-K). * Anno sospetto (|variazione YoY| &gt; 50% su ricavi o utile): escluso da mediane e CAGR. Mediane, non medie, sulle serie 5 anni.</p>
+                  </>
+                )}
+                <h4>C. Sicurezza del dividendo</h4>
+                <table className="mbb">
+                  <tbody>
+                    <tr><td><strong>Payout su EPS</strong></td><td className="num">{a.dividendSafety.payoutEps != null ? formatPct(a.dividendSafety.payoutEps) : 'n.d.'}</td><td className="small">Dividendo 12 mesi / EPS ultimo anno</td></tr>
+                    <tr><td><strong>Payout su FCF</strong></td><td className="num">{a.dividendSafety.payoutFcf != null ? formatPct(a.dividendSafety.payoutFcf) : 'n.d.'}</td><td className="small">Dividendi totali pagati / FCF ultimo anno (EDGAR; n.d. se il concetto dividendi manca, es. KO)</td></tr>
+                    <tr><td><strong>Copertura FCF / dividendi</strong></td><td className="num">{a.dividendSafety.coverageFcf != null ? `${a.dividendSafety.coverageFcf.toFixed(2)}x` : 'n.d.'}</td><td className="small">FCF / dividendi totali (inverso del payout su FCF)</td></tr>
+                    <tr><td><strong>Tagli negli ultimi 10 anni</strong></td><td className="num">{a.dividendSafety.cuts10y.length > 0 ? a.dividendSafety.cuts10y.join(', ') : 'Nessuno'}</td><td className="small">Anni con dividendo totale inferiore all&apos;anno precedente (somme annuali reali Yahoo)</td></tr>
+                    <tr><td><strong>Anni consecutivi di crescita</strong></td><td className="num">{a.dividendSafety.streakYears} anni</td><td className="small">Aumenti annuali consecutivi verificati (max 10)</td></tr>
+                    <tr><td><strong>Crescita dividendo 5 anni</strong></td><td className="num">{a.dividendSafety.growth5y != null ? formatPct(a.dividendSafety.growth5y) : 'n.d.'}</td><td className="small">CAGR dei dividendi tra i 5 anni solari completi più recenti</td></tr>
+                  </tbody>
+                </table>
+                <p className="small">Fonte: {a.dividendSafety.source}.</p>
+                <h4>D. Rischio</h4>
+                <table className="mbb">
+                  <tbody>
+                    <tr><td><strong>Beta 1 anno vs {benchmarkLabel}</strong></td><td className="num">{a.risk.beta1y != null ? a.risk.beta1y.toFixed(2) : 'n.d.'}</td><td className="small">Regressione rendimenti giornalieri (ultimi 365 giorni, date comuni)</td></tr>
+                    <tr><td><strong>Beta 3 anni vs {benchmarkLabel}</strong></td><td className="num">{a.risk.beta3y != null ? a.risk.beta3y.toFixed(2) : 'n.d.'}</td><td className="small">Regressione rendimenti giornalieri (ultimi 3 anni, date comuni)</td></tr>
+                    <tr><td><strong>Volatilità annualizzata (1 anno)</strong></td><td className="num">{a.risk.volatility1y != null ? formatPct(a.risk.volatility1y) : 'n.d.'}</td><td className="small">Dev. std. rendimenti giornalieri × √252</td></tr>
+                    <tr><td><strong>Max drawdown (1 anno)</strong></td><td className="num">{a.risk.maxDrawdown1y != null ? formatPct(a.risk.maxDrawdown1y) : 'n.d.'}</td><td className="small">Peggior calo picco-minimo sulle chiusure</td></tr>
+                    <tr><td><strong>MM50</strong></td><td className="num">{a.risk.ma50 != null ? formatMoney(a.risk.ma50, cur) : 'n.d.'}</td><td className="small">Prezzo {a.risk.priceVsMa50} la MM50</td></tr>
+                    <tr><td><strong>MM200</strong></td><td className="num">{a.risk.ma200 != null ? formatMoney(a.risk.ma200, cur) : 'n.d.'}</td><td className="small">Prezzo {a.risk.priceVsMa200} la MM200{a.risk.cross ? ` · ultimo incrocio: ${a.risk.cross.type === 'golden' ? 'golden cross' : 'death cross'} il ${new Date(a.risk.cross.date).toLocaleDateString('it-IT')}` : ''}</td></tr>
+                  </tbody>
+                </table>
+                <p className="small">Fonte: {a.risk.source}.</p>
+                {a.notes.length > 0 && <p className="small"><strong>Note sui dati:</strong> {a.notes.join(' ')}</p>}
+              </article>
+            );
+          })
         )}
+      </section>
+      <section>
+        <h2 className="section-title">Analisi di portafoglio</h2>
+        {portfolioAnalysis == null ? (
+          <p className="small">L&apos;analisi di portafoglio appare con la prima posizione: beta ponderato, correlazioni tra titoli, concentrazione e stress test.</p>
+        ) : (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi"><div className="label">Beta di portafoglio</div><div className="value">{portfolioAnalysis.weightedBeta != null ? portfolioAnalysis.weightedBeta.toFixed(2) : 'n.d.'}</div><div className="small">Media ponderata per valore EUR dei beta 1 anno</div></div>
+              <div className="kpi"><div className="label">Primo titolo</div><div className="value">{portfolioAnalysis.topTicker ?? 'n.d.'}</div><div className="small">{portfolioAnalysis.topWeight != null ? `${formatPct(portfolioAnalysis.topWeight)} del valore` : ''}</div></div>
+              <div className="kpi"><div className="label">HHI concentrazione</div><div className="value">{portfolioAnalysis.hhi != null ? portfolioAnalysis.hhi.toFixed(0) : 'n.d.'}</div><div className="small">Somma dei quadrati dei pesi % (0–10000)</div></div>
+              <div className="kpi"><div className="label">Quota dividendi</div><div className="value">{portfolioAnalysis.dividendShare != null ? formatPct(portfolioAnalysis.dividendShare) : 'n.d.'}</div><div className="small">{formatMoney(portfolioAnalysis.dividendValueEur, 'EUR')} in titoli con yield &gt; 0</div></div>
+            </div>
+            <h3>Correlazione tra titoli (1 anno)</h3>
+            {portfolioAnalysis.correlation.length === 0 ? (
+              <p className="small">Serve più di un titolo per la matrice di correlazione.</p>
+            ) : (
+              <>
+                <table className="mbb">
+                  <thead><tr><th>Titolo A</th><th>Titolo B</th><th className="num">Correlazione</th></tr></thead>
+                  <tbody>
+                    {portfolioAnalysis.correlation.map((c) => (
+                      <tr key={`${c.a}-${c.b}`}>
+                        <td><strong>{c.a}</strong></td>
+                        <td><strong>{c.b}</strong></td>
+                        <td className="num">{c.value != null ? c.value.toFixed(2) : 'n.d.'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                <p className="small">Rendimenti giornalieri 1 anno allineati per data; solo coppie con almeno 200 giorni comuni, altrimenti n.d. Fonte: Yahoo Finance.</p>
+              </>
+            )}
+            <h3>Stress test −20% mercato (stima)</h3>
+            <table className="mbb">
+              <thead><tr><th>Titolo</th><th className="num">Beta 1 anno</th><th className="num">Impatto stimato</th><th className="num">Valore stimato post-stress</th></tr></thead>
+              <tbody>
+                {portfolioAnalysis.stress.perHolding.map((s) => (
+                  <tr key={s.ticker}>
+                    <td><strong>{s.ticker}</strong></td>
+                    <td className="num">{s.beta != null ? s.beta.toFixed(2) : 'n.d.'}</td>
+                    <td className="num">{s.impactPct != null ? formatPct(s.impactPct) : 'n.d.'}</td>
+                    <td className="num">{s.valueAfterEur != null ? formatMoney(s.valueAfterEur, 'EUR') : 'n.d.'}</td>
+                  </tr>
+                ))}
+                <tr>
+                  <td><strong>Totale</strong></td>
+                  <td className="num">{portfolioAnalysis.weightedBeta != null ? portfolioAnalysis.weightedBeta.toFixed(2) : 'n.d.'}</td>
+                  <td className="num">{portfolioAnalysis.stress.totalImpactPct != null ? formatPct(portfolioAnalysis.stress.totalImpactPct) : 'n.d.'}</td>
+                  <td className="num">{portfolioAnalysis.stress.valueAfterEur != null ? formatMoney(portfolioAnalysis.stress.valueAfterEur, 'EUR') : 'n.d.'}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p className="small">Stima, non previsione: impatto per titolo = beta × −20%; valore stimato post-stress {portfolioAnalysis.stress.valueAfterEur != null ? formatMoney(portfolioAnalysis.stress.valueAfterEur, 'EUR') : 'n.d.'} su {formatMoney(portfolioAnalysis.totalValueEur, 'EUR')}. Dividendi attesi invariati: {formatMoney(portfolioAnalysis.stress.dividendsEur, 'EUR')} l&apos;anno. Quota growth (titoli con yield 0 o n.d.): {formatMoney(portfolioAnalysis.growthValueEur, 'EUR')}.</p>
+          </>
+        )}
+      </section>
+      <section id="check-up">
+        <h2 className="section-title">Check-up portafoglio</h2>
+        {checkup.rows.length === 0 ? (
+          <p className="small">Il check-up appare con la prima posizione: per ogni titolo, valutazione, qualità e sicurezza del dividendo e rischio, con i rischi e le opportunità principali del portafoglio. Diventa reale quando importi le tue posizioni (es. da Fineco).</p>
+        ) : (
+          <>
+            <div className="kpi-grid">
+              <div className="kpi"><div className="label">Qualità Eccellente</div><div className="value">{checkup.qualityCounts.Eccellente}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Buono</div><div className="value">{checkup.qualityCounts.Buono}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Medio</div><div className="value">{checkup.qualityCounts.Medio}</div><div className="small">titoli</div></div>
+              <div className="kpi"><div className="label">Qualità Debole</div><div className="value">{checkup.qualityCounts.Debole}</div><div className="small">titoli{checkup.qualityCounts['n.d.'] > 0 ? ` · ${checkup.qualityCounts['n.d.']} n.d.` : ''}</div></div>
+            </div>
+            <h3>Rischi principali</h3>
+            {checkup.risks.length === 0 ? (
+              <p className="small">Nessun rischio principale rilevato.</p>
+            ) : (
+              <ul>
+                {checkup.risks.map((r) => (
+                  <li key={r}>{r}</li>
+                ))}
+              </ul>
+            )}
+            <h3>Opportunità principali</h3>
+            {checkup.opportunities.length === 0 ? (
+              <p className="small">Nessuna opportunità principale rilevata.</p>
+            ) : (
+              <ul>
+                {checkup.opportunities.map((o) => (
+                  <li key={o}>{o}</li>
+                ))}
+              </ul>
+            )}
+            <h3>Dettaglio per titolo</h3>
+            <table className="mbb cards-mobile">
+              <thead><tr><th>Titolo</th><th>Valutazione</th><th>Qualità dividendo</th><th>Payout su EPS</th><th>Tagli dividendo (10 anni)</th><th>Beta 1 anno</th><th>Volatilità 1 anno</th></tr></thead>
+              <tbody>
+                {checkup.rows.map((r) => (
+                  <tr key={r.holdingId}>
+                    <td data-label="Titolo"><strong>{r.ticker}</strong></td>
+                    <td data-label="Valutazione">{r.verdict}</td>
+                    <td data-label="Qualità dividendo">{r.qualityScore != null ? `${r.qualityScore.toFixed(0)} / 100 — ${r.qualityVerdict}` : `n.d. — ${r.qualityVerdict}`}</td>
+                    <td data-label="Payout su EPS" className="num">{r.payoutEps != null ? formatPct(r.payoutEps) : 'n.d.'}</td>
+                    <td data-label="Tagli dividendo (10 anni)">{r.cuts10y.length > 0 ? `Sì (${r.cuts10y.join(', ')})` : 'No'}</td>
+                    <td data-label="Beta 1 anno" className="num">{r.beta1y != null ? r.beta1y.toFixed(2) : 'n.d.'}</td>
+                    <td data-label="Volatilità 1 anno" className="num">{r.volatility1y != null ? formatPct(r.volatility1y) : 'n.d.'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <p className="small">Verdetti riusati dalla Scheda titolo e dalla Qualità del dividendo sopra: valutazione dai 4 metodi (P/E, rendimento dividendo, DDM, obiettivo team — verdetto solo se almeno 3 su 4 concordano), qualità 0–100 da crescita 5 anni, anni consecutivi, payout su EPS e debito su FCF. Rischi: payout su EPS sopra 80%, beta 1 anno sopra 1,2, primo titolo sopra 25% del portafoglio, dividendo tagliato negli ultimi 10 anni, giudizio sospeso per metodi discordi. Opportunità: titolo Sottovalutato con qualità Buono o Eccellente; crescita dividendo 5 anni sopra 5% con payout su EPS sotto 60%. Dove mancano i dati, &quot;n.d.&quot;. Non è consulenza finanziaria.</p>
+          </>
+        )}
+      </section>
+      <section id="posizioni">
+        <h2 className="section-title">Posizioni</h2>
+        {rows.length === 0 ? <p>Nessuna posizione. Aggiungi la prima posizione qui sotto.</p> : <PositionsTable rows={positionsRows} />}
         {allocationItems.length > 0 ? (<><h3>Allocazione</h3><AllocationChart items={allocationItems} /></>) : null}
         {rebalancePlan.length > 0 && (
           <>
@@ -484,6 +847,8 @@ const exportSections = [
             <p className="small">Per tornare agli obiettivi di allocazione, con importi in euro. Vengono mostrate solo le operazioni sopra i 100 € e oltre 1 punto percentuale di distanza.</p>
           </>
         )}
+        <h3 id="ordini">Lista ordini — ribilanciamento</h3>
+        <OrdersList orders={ordersReady} skipped={ordersSkipped} />
         {rebalanceNotes.length > 0 && (
           <p className="small"><strong>Ribilanciamento:</strong> {rebalanceNotes.map((n) => `${n.label} è al ${n.actual.toFixed(1)}% contro un obiettivo del ${n.target.toFixed(0)}% (${n.diff >= 0 ? '+' : ''}${n.diff.toFixed(1)} punti)`).join('; ')}.</p>
         )}
@@ -501,7 +866,7 @@ const exportSections = [
           <ThesisForm key={h.id} holdingId={h.id} ticker={h.ticker} initial={(h as any).notes ?? null} />
         ))}
       </details>
-      <section>
+      <section id="watchlist">
         <h2 className="section-title">Watchlist — titoli da seguire</h2>
         {watchlistFundamentals.length === 0 ? (
           <p>La watchlist è vuota: puoi seguire titoli senza possederli. Aggiungi il primo titolo qui sotto.</p>
@@ -532,7 +897,7 @@ const exportSections = [
         </details>
         <p className="small">Dati live da Yahoo Finance a ogni apertura. La watchlist è personale: solo tu vedi i tuoi titoli.</p>
       </section>
-      <section>
+      <section id="calendario">
         <h2 className="section-title">Calendario dividendi</h2>
         {dividendCalendar.length === 0 ? (
           <p className="small">Nessun dividendo atteso nei prossimi 12 mesi dai dati disponibili. Le date sono stimate dalle date reali di pagamento dell'anno scorso (stesso giorno +1 anno, +3 mesi per i pagatori trimestrali) e gli importi sono quelli dell'ultimo pagamento per le quantità possedute.</p>
@@ -547,10 +912,30 @@ const exportSections = [
               </tbody>
             </table>
             <p className="small">Date e importi stimati dalle date reali di pagamento dell'anno scorso; l'importo netto accreditato può differire per la ritenuta alla fonte.</p>
+            <h3>Vista mensile — prossimi 12 mesi</h3>
+            <div className="month-grid">
+              {calendarMonths.map((m) => {
+                const entries = calendarByMonth.get(m.key) ?? [];
+                return (
+                  <div key={m.key} className="month-cell">
+                    <div className="month-label">{m.label}{m.year !== new Date().getFullYear() ? ` ${m.year}` : ''}</div>
+                    {entries.length === 0 ? (
+                      <div className="small month-empty">—</div>
+                    ) : (
+                      <ul className="month-list">
+                        {entries.map((e, i) => (
+                          <li key={`${e.ticker}-${e.date}-${i}`}><strong>{e.ticker}</strong> · {formatMoney(e.amount, e.currency)}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </>
         )}
       </section>
-      <section>
+      <section id="dividendi">
         <h2 className="section-title">Dividendi per anno</h2>
         <DividendsChart data={dividendsChartData} /><DividendExport dividends={dividendsList} />
         <table className="mbb">
@@ -562,7 +947,7 @@ const exportSections = [
           </tbody>
         </table>
       </section>
-      <section>
+      <section id="fiscalita">
         <h2 className="section-title">Fiscalità</h2>
         <TaxSection dividendsByYear={dividendsEurByYearList} realizedByYear={realizedEurByYearList} unusedLossesEur={unusedLossesEur} pirRows={pirRows} portfolioValueEur={hasVerifiedPrice ? totalValue : 0} pirSavings={pirSavingsRows} />
       </section>
@@ -581,7 +966,7 @@ const exportSections = [
         <GuardrailsForm current={guardrailThresholds} />
         <p className="small">Il settore di ogni posizione si imposta con "Modifica" in Posizioni (es. Banche, Energia, Beni di consumo). Senza settore, il guardrail per settore ignora la posizione.</p>
       </section>
-      <section>
+      <section id="obiettivi">
         <h2 className="section-title">Obiettivi</h2>
         {goalCalcs.length === 0 ? (
           <p className="small">Nessun obiettivo: crea il primo qui sotto, per esempio un valore del portafoglio o un dividendo annuo da raggiungere entro una data.</p>
@@ -606,7 +991,7 @@ const exportSections = [
         {goalCalcs.length > 0 && <p className="small">{goalCalcs.map((x) => x.calc.note).join(' ')}</p>}
         <GoalForm />
       </section>
-      <section>
+      <section id="proiezione">
         <h2 className="section-title">Proiezione con dividendi reinvestiti</h2>
         {holdingsList.length === 0 ? (
           <p className="small">La proiezione appare con la prima posizione: valore del portafoglio tra 10 e 20 anni reinvestendo i dividendi, in tre scenari.</p>
@@ -630,15 +1015,9 @@ const exportSections = [
           </>
         )}
       </section>
-      <section>
+      <section id="notizie">
         <h2 className="section-title">Notizie finanziarie</h2>
-        {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : newsList.slice(0, 10).map((n) => (
-          <article key={n.id} className="news-item">
-            <span className="news-tag">{n.ticker}</span>
-            <h3><a href={n.source_url} target="_blank" rel="noreferrer">{n.title}</a></h3>
-            <p className="news-meta">{n.source_name} · {new Date(n.published_at).toLocaleDateString('it-IT')}</p>
-          </article>
-        ))}
+        {newsList.length === 0 ? <p className="small">Nessuna notizia disponibile.</p> : <NewsList items={newsList} />}
         <p className="small">Solo notizie di borsa e di società.</p>
       </section>
       <details className="secondary">

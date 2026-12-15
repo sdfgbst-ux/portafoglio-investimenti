@@ -61,6 +61,14 @@ create table if not exists public.holdings (
   notes text,
   target_allocation numeric(5,2)
     check (target_allocation is null or (target_allocation >= 0 and target_allocation <= 100)),
+  -- Avvisi intelligenti (Fase 2, punto 4): ultimo punteggio qualita' del
+  -- dividendo verificato dal refresh, per il confronto con il run successivo.
+  -- Tutti nullable: il primo refresh dopo la migration salva la baseline.
+  last_quality_score numeric(6,2),
+  last_quality_verdict text,
+  last_payout_eps numeric(10,4),
+  last_dividend_cut_year integer,
+  quality_checked_at timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -121,7 +129,7 @@ create table if not exists public.alerts (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references public.profiles (id) on delete cascade,
   ticker text not null,
-  type text not null check (type in ('movimento', 'target', 'dividendo', 'guardrail', 'watchlist')),
+  type text not null check (type in ('movimento', 'target', 'dividendo', 'guardrail', 'watchlist', 'report', 'qualita')),
   message text not null,
   is_read boolean not null default false,
   created_at timestamptz not null default now()
@@ -243,6 +251,22 @@ create table if not exists public.closed_holdings (
   created_at timestamptz not null default now()
 );
 
+-- ---------------------------------------------------------------------------
+-- Report mensili: snapshot del portafoglio salvato il giorno 1 di ogni mese
+-- dalla route /api/monthly-report (cron 06:50 UTC). month = 'YYYY-MM'.
+-- Lo snapshot JSON contiene posizioni (ticker, quantita, prezzo medio,
+-- prezzo corrente, valore EUR) e KPI (valore totale, costo, rendimento,
+-- dividendi 12 mesi, numero posizioni). La pagina /report mostra lo storico.
+-- ---------------------------------------------------------------------------
+create table if not exists public.reports (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  month text not null check (month ~ '^[0-9]{4}-[0-9]{2}$'),
+  snapshot jsonb not null,
+  created_at timestamptz not null default now(),
+  unique (user_id, month)
+);
+
 -- Permessi PostgREST: senza questi GRANT le policy RLS non bastano e gli
 -- insert dal browser danno "permission denied for table holdings".
 -- Eseguiti in Supabase il 14 dic 2026 durante il popolamento dell'account
@@ -261,6 +285,7 @@ create index if not exists idx_scenarios_holding on public.scenarios (holding_id
 create index if not exists idx_company_data_ticker on public.company_data (ticker);
 create index if not exists idx_news_ticker on public.news_items (ticker, published_at desc);
 create index if not exists idx_documents_user on public.documents (user_id);
+create index if not exists idx_reports_user_month on public.reports (user_id, month);
 
 -- ---------------------------------------------------------------------------
 -- Funzione helper: l'utente corrente è admin?
@@ -315,6 +340,7 @@ alter table public.company_data enable row level security;
 alter table public.news_items enable row level security;
 alter table public.fx_rates enable row level security;
 alter table public.watchlist enable row level security;
+alter table public.reports enable row level security;
 
 -- profiles: ognuno vede il proprio; l'admin vede tutti (sola lettura).
 create policy "profiles_select_own_or_admin" on public.profiles
@@ -400,6 +426,16 @@ create policy "documents_select_own_or_admin" on public.documents
 create policy "documents_insert_own" on public.documents
   for insert with check (user_id = auth.uid());
 create policy "documents_delete_own" on public.documents
+  for delete using (user_id = auth.uid());
+
+-- reports: ognuno vede/modifica solo i propri; l'admin vede tutti in lettura.
+create policy "reports_select_own_or_admin" on public.reports
+  for select using (user_id = auth.uid() or public.is_admin());
+create policy "reports_insert_own" on public.reports
+  for insert with check (user_id = auth.uid());
+create policy "reports_update_own" on public.reports
+  for update using (user_id = auth.uid()) with check (user_id = auth.uid());
+create policy "reports_delete_own" on public.reports
   for delete using (user_id = auth.uid());
 
 -- snapshots

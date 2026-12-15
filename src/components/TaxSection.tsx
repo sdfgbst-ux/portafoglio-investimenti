@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { formatMoney } from '@/lib/format';
 
 // Sezione Fiscalità: stime indicative delle tasse sul portafoglio.
@@ -39,6 +40,7 @@ export default function TaxSection({
   const bollo = portfolioValueEur * 0.002;
   return (
     <div>
+      <p className="no-print"><Link href="/dossier">Apri il dossier fiscale →</Link> <span className="small">— i quattro quadri per il commercialista (RT, dividendi, IVAFE, quadro RW), per anno, con export CSV e PDF.</span></p>
       {years.length === 0 && pirRows.length === 0 ? (
         <p className="small">Le stime fiscali appaiono con il primo dividendo incassato o la prima vendita. Le aliquote: 26% su dividendi e plusvalenze, 12,5% sui titoli di Stato italiani e UE.</p>
       ) : (

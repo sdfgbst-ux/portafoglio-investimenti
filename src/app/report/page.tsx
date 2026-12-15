@@ -16,11 +16,139 @@ import SignOutButton from '@/components/SignOutButton';
 // Informativo, non consulenza finanziaria.
 export const dynamic = 'force-dynamic';
 
-export default async function ReportPage() {
+type ReportSnapshot = {
+  month: string;
+  generated_at: string;
+  positions: {
+    ticker: string;
+    name: string | null;
+    quantity: number;
+    average_price: number;
+    currency: string;
+    current_price: number | null;
+    current_price_currency: string | null;
+    value_eur: number | null;
+    cost_eur: number;
+    return_pct: number | null;
+    dividends_12m_eur: number;
+  }[];
+  kpis: {
+    total_value_eur: number;
+    total_cost_eur: number;
+    return_pct: number | null;
+    dividends_12m_eur: number;
+    positions_count: number;
+  };
+  fx_source: string;
+  price_source: string;
+};
+
+const monthLabel = (m: string) =>
+  new Date(m + '-01T00:00:00Z').toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+
+export default async function ReportPage({ searchParams }: { searchParams?: { month?: string; user?: string } }) {
   const supabase = await createClient();
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) redirect('/login');
   const { data: profile } = await supabase.from('profiles').select('*').eq('id', user.id).maybeSingle();
+  const isAdmin = profile?.role === 'admin';
+
+  // Mesi con report salvato: i propri; l'admin vede anche quelli degli utenti
+  // (policy RLS reports_select_own_or_admin). "Corrente" = dati live, come oggi.
+  const { data: reportRows } = await supabase.from('reports').select('user_id, month').order('month', { ascending: false });
+  const reportRowsList = reportRows ?? [];
+  const selectedUserId =
+    isAdmin && searchParams?.user && reportRowsList.some((r) => r.user_id === searchParams.user)
+      ? searchParams.user
+      : user.id;
+  const monthsForUser = [...new Set(reportRowsList.filter((r) => r.user_id === selectedUserId).map((r) => r.month))];
+  const selectedMonth =
+    searchParams?.month && monthsForUser.includes(searchParams.month) ? searchParams.month : 'corrente';
+  let reportUsers: { id: string; email: string }[] = [];
+  if (isAdmin && reportRowsList.length > 0) {
+    const ids = [...new Set(reportRowsList.map((r) => r.user_id))];
+    const { data: usersRows } = await supabase.from('profiles').select('id, email').in('id', ids).order('email');
+    reportUsers = usersRows ?? [];
+  }
+  const selectedUserEmail =
+    reportUsers.find((u) => u.id === selectedUserId)?.email ?? profile?.email ?? user.email;
+
+  const monthSelector = (
+    <form method="get" className="no-print" style={{ margin: '12px 0' }}>
+      {isAdmin && reportUsers.length > 1 && (
+        <label>
+          Utente{' '}
+          <select name="user" defaultValue={selectedUserId}>
+            {reportUsers.map((u) => (
+              <option key={u.id} value={u.id}>{u.email}</option>
+            ))}
+          </select>{' '}
+        </label>
+      )}
+      <label>
+        Mese{' '}
+        <select name="month" defaultValue={selectedMonth}>
+          <option value="corrente">Corrente (dati live)</option>
+          {monthsForUser.map((m) => (
+            <option key={m} value={m}>{monthLabel(m)}</option>
+          ))}
+        </select>
+      </label>{' '}
+      <button type="submit">Mostra</button>
+    </form>
+  );
+
+  // Mese passato: mostra lo snapshot salvato, non i dati live.
+  if (selectedMonth !== 'corrente') {
+    const { data: report } = await supabase
+      .from('reports')
+      .select('snapshot, created_at')
+      .eq('user_id', selectedUserId)
+      .eq('month', selectedMonth)
+      .maybeSingle();
+    const snap = report?.snapshot as ReportSnapshot | null;
+    if (snap && snap.positions && snap.kpis) {
+      return (
+        <main className="container">
+          <p className="no-print"><Link href="/">← Torna al portafoglio</Link> · {user.email} <SignOutButton /></p>
+          <h1>Report del portafoglio</h1>
+          <p className="subtitle">Report stile JPM · {monthLabel(selectedMonth)} · {selectedUserEmail}</p>
+          <p><strong>Snapshot del mese — dati salvati, non live.</strong><br /><span className="small">Salvato il {new Date(snap.generated_at).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' })}. Prezzi: {snap.price_source}; cambi: {snap.fx_source}.</span></p>
+          <p><PrintButton /></p>
+          {monthSelector}
+          <h2 className="section-title">Sintesi</h2>
+          <div className="kpi-grid">
+            <div className="kpi"><div className="label">Valore totale</div><div className="value">{formatMoney(snap.kpis.total_value_eur, 'EUR')}</div></div>
+            <div className="kpi"><div className="label">Costo totale</div><div className="value">{formatMoney(snap.kpis.total_cost_eur, 'EUR')}</div></div>
+            <div className="kpi"><div className="label">Rendimento</div><div className="value">{snap.kpis.return_pct != null ? formatPct(snap.kpis.return_pct) : '—'}</div></div>
+            <div className="kpi"><div className="label">Dividendi 12 mesi</div><div className="value">{formatMoney(snap.kpis.dividends_12m_eur, 'EUR')}</div></div>
+          </div>
+          <h2 className="section-title">Posizioni ({snap.kpis.positions_count})</h2>
+          {snap.positions.length === 0 ? <p>Nessuna posizione.</p> : (
+            <table className="mbb">
+              <thead><tr><th>Titolo</th><th className="num">Qtà</th><th className="num">Prezzo medio</th><th className="num">Attuale</th><th className="num">Valore EUR</th><th className="num">Rend.</th><th className="num">Dividendi 12m EUR</th></tr></thead>
+              <tbody>
+                {snap.positions.map((p) => (
+                  <tr key={p.ticker}>
+                    <td><strong>{p.ticker}</strong><br /><span className="small">{p.name}</span></td>
+                    <td className="num">{p.quantity}</td>
+                    <td className="num">{formatMoney(p.average_price, p.currency)}</td>
+                    <td className="num">{p.current_price != null ? formatMoney(p.current_price, p.current_price_currency ?? p.currency) : '—'}</td>
+                    <td className="num">{p.value_eur != null ? formatMoney(p.value_eur, 'EUR') : '—'}</td>
+                    <td className="num">{p.return_pct != null ? formatPct(p.return_pct) : '—'}</td>
+                    <td className="num">{formatMoney(p.dividends_12m_eur, 'EUR')}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="small">Snapshot del mese {selectedMonth}, generato automaticamente il giorno 1 del mese dal cron mensile. Report in stile JPM, informativo, non consulenza finanziaria e non un documento JPMorgan.</p>
+        </main>
+      );
+    }
+    // Se lo snapshot manca (non dovrebbe succedere: il mese era in elenco),
+    // si ricade sulla vista live corrente.
+  }
   const { data: holdings } = await supabase.from('holdings').select('*').eq('user_id', user.id).order('ticker');
   const { data: dividends } = await supabase.from('dividends').select('*').eq('user_id', user.id).order('payment_date', { ascending: false });
   const { data: scenarios } = await supabase.from('scenarios').select('*').eq('user_id', user.id);
@@ -92,6 +220,7 @@ export default async function ReportPage() {
       <h1>Report del portafoglio</h1>
       <p className="subtitle">Report stile JPM · {today} · {profile?.email ?? user.email}</p>
       <p><PrintButton /></p>
+      {monthSelector}
       <h2 className="section-title">Sintesi</h2>
       <div className="kpi-grid">
         <div className="kpi"><div className="label">Valore totale</div><div className="value">{formatMoney(totalValue, 'EUR')}</div></div>

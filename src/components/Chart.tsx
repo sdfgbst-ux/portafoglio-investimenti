@@ -48,8 +48,13 @@ export default function Chart({ data, benchmark, benchmarkName = 'Euro Stoxx 50'
           ))}
           <path d={lineFor(portNorm)} fill="none" stroke="#0b2a4a" strokeWidth={2} />
           <path d={lineFor(benchNorm)} fill="none" stroke="#8a97a3" strokeWidth={2} strokeDasharray="6 4" />
-          <circle cx={x(common.length - 1)} cy={y(lastPort.value)} r={3} fill="#0b2a4a" />
-          <circle cx={x(common.length - 1)} cy={y(lastBench.value)} r={3} fill="#8a97a3" />
+          {common.map((d, i) => (
+            <circle key={d.date + i} cx={x(i)} cy={y(portNorm[i].value)} r={8} fill="transparent">
+              <title>{`${fmtDay(d.date)} — Portafoglio ${portNorm[i].value.toFixed(1)} · ${benchmarkName} ${benchNorm[i].value.toFixed(1)}`}</title>
+            </circle>
+          ))}
+          <circle cx={x(common.length - 1)} cy={y(lastPort.value)} r={3} fill="#0b2a4a"><title>{`${fmtDay(common[common.length - 1].date)} — Portafoglio ${lastPort.value.toFixed(1)}`}</title></circle>
+          <circle cx={x(common.length - 1)} cy={y(lastBench.value)} r={3} fill="#8a97a3"><title>{`${fmtDay(common[common.length - 1].date)} — ${benchmarkName} ${lastBench.value.toFixed(1)}`}</title></circle>
           <text x={x(common.length - 1)} y={y(lastPort.value) - 10} textAnchor="end" fontSize={13} fontWeight={700} fill="#0b2a4a">Portafoglio {lastPort.value.toFixed(1)}</text>
           <text x={x(common.length - 1)} y={y(lastBench.value) + 18} textAnchor="end" fontSize={13} fontWeight={700} fill="#8a97a3">{benchmarkName} {lastBench.value.toFixed(1)}</text>
           <text x={x(0)} y={baseY + 20} textAnchor="start" fontSize={12} fill="#6b7684">{fmtDay(common[0].date)}</text>
@@ -70,7 +75,7 @@ export default function Chart({ data, benchmark, benchmarkName = 'Euro Stoxx 50'
     const cy = y(data[0].value);
     return (
       <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label="Andamento del portafoglio">
-        <circle cx={cx} cy={cy} r={4} fill="#0b2a4a" />
+        <circle cx={cx} cy={cy} r={4} fill="#0b2a4a"><title>{`${fmtDay(data[0].date)} — ${fmtEuro(data[0].value)}`}</title></circle>
         <text x={cx} y={cy - 12} textAnchor="middle" fontSize={13} fontWeight={700} fill="#0b2a4a">{fmtEuro(data[0].value)}</text>
         <text x={cx} y={baseY + 20} textAnchor="middle" fontSize={12} fill="#6b7684">{fmtDay(data[0].date)}</text>
       </svg>
@@ -90,7 +95,7 @@ export default function Chart({ data, benchmark, benchmarkName = 'Euro Stoxx 50'
       ))}
       <path d={area} fill="#0b2a4a" opacity={0.06} />
       <path d={line} fill="none" stroke="#0b2a4a" strokeWidth={2} />
-      {data.map((d, i) => (<circle key={d.date + i} cx={x(i)} cy={y(d.value)} r={3} fill="#0b2a4a" />))}
+      {data.map((d, i) => (<circle key={d.date + i} cx={x(i)} cy={y(d.value)} r={3} fill="#0b2a4a"><title>{`${fmtDay(d.date)} — ${fmtEuro(d.value)}`}</title></circle>))}
       <text x={x(data.length - 1)} y={y(last.value) - 10} textAnchor="end" fontSize={13} fontWeight={700} fill="#0b2a4a">{fmtEuro(last.value)}</text>
       <text x={x(0)} y={baseY + 20} textAnchor="start" fontSize={12} fill="#6b7684">{fmtDay(data[0].date)}</text>
       <text x={x(data.length - 1)} y={baseY + 20} textAnchor="end" fontSize={12} fill="#6b7684">{fmtDay(last.date)}</text>

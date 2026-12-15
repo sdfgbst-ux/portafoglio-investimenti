@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { createClient, createAdminClient } from '@/lib/supabase/server';
 import { checkGuardrails, DEFAULT_GUARDRAILS } from '@/lib/guardrails';
+import { fetchEdgarFacts, companyFactsUrl, EDGAR_SOURCE_NAME } from '@/lib/edgar';
+import { fetchFundamentals } from '@/lib/fundamentals';
+import { computeDividendQuality } from '@/lib/dividend-quality';
 
 export const dynamic = 'force-dynamic';
 
@@ -321,6 +324,205 @@ export async function GET(req: Request) {
     }
   }
 
+  // SEC EDGAR — dati compagnia automatici per i titoli USA (VOCE 2).
+  // Solo titoli senza suffisso di borsa (stessa logica di pirEligible in
+  // tax.ts: senza suffisso = quotata in USA); i titoli UE restano
+  // manuali/bilancio, nessun fetch EDGAR per loro.
+  // Regole: si riempiono SOLO i campi mancanti (fcf/eps/total_debt) con i
+  // valori dell'ultimo anno fiscale; una riga la cui source contiene
+  // "Bilancio" non viene mai toccata; se la riga esiste già con source
+  // EDGAR e verified_at di oggi, il fetch viene saltato. Al massimo una
+  // chiamata EDGAR per titolo per esecuzione. Errori EDGAR tollerati: il
+  // refresh non fallisce se EDGAR non risponde.
+  let edgar_checked = 0;
+  let edgar_updated = 0;
+  let edgar_skipped = 0;
+  try {
+    const usTickers = [...new Set((allHoldings || []).map((h: any) => String(h.ticker)).filter((t) => !t.includes('.')))];
+    for (const ticker of usTickers) {
+      edgar_checked++;
+      try {
+        const { data: row } = await admin
+          .from('company_data')
+          .select('id, fcf, eps, total_debt, source_name, verified_at')
+          .eq('ticker', ticker)
+          .order('verified_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        if (row && String(row.source_name || '').includes('Bilancio')) {
+          edgar_skipped++;
+          continue;
+        }
+        if (row && String(row.source_name || '').includes('EDGAR') && row.verified_at && String(row.verified_at).slice(0, 10) === today) {
+          edgar_skipped++;
+          continue;
+        }
+        const needsFetch = !row || row.fcf == null || row.eps == null || row.total_debt == null;
+        if (!needsFetch) {
+          edgar_skipped++;
+          continue;
+        }
+        const facts = await fetchEdgarFacts(ticker);
+        if (!facts || facts.years.length === 0) {
+          errors.push('EDGAR ' + ticker + ': dati non trovati');
+          continue;
+        }
+        const latest = facts.years[facts.years.length - 1];
+        const patch: Record<string, any> = {};
+        if ((!row || row.fcf == null) && latest.fcf != null) {
+          patch.fcf = latest.fcf;
+          patch.fcf_currency = 'USD';
+        }
+        if ((!row || row.eps == null) && latest.eps != null) {
+          patch.eps = latest.eps;
+          patch.eps_currency = 'USD';
+        }
+        if ((!row || row.total_debt == null) && latest.debt != null) {
+          patch.total_debt = latest.debt;
+          patch.debt_currency = 'USD';
+        }
+        if (Object.keys(patch).length === 0) {
+          edgar_skipped++;
+          continue;
+        }
+        patch.source_name = EDGAR_SOURCE_NAME;
+        patch.source_url = companyFactsUrl(facts.cik);
+        patch.verified_at = new Date().toISOString();
+        if (!row) {
+          patch.ticker = ticker;
+          patch.name = facts.name;
+          const { error } = await admin.from('company_data').insert(patch);
+          if (error) errors.push('EDGAR ' + ticker + ': ' + error.message);
+          else edgar_updated++;
+        } else {
+          const { error } = await admin.from('company_data').update(patch).eq('id', row.id);
+          if (error) errors.push('EDGAR ' + ticker + ': ' + error.message);
+          else edgar_updated++;
+        }
+        // Fair access SEC: max 10 richieste/secondo; qui ne bastano poche.
+        await new Promise((r) => setTimeout(r, 200));
+      } catch (e) {
+        errors.push('EDGAR ' + ticker + ': ' + String(e));
+      }
+    }
+  } catch (e) {
+    errors.push('EDGAR: ' + String(e));
+  }
+
+  // Avvisi intelligenti (Fase 2, punto 4): qualita' del dividendo.
+  // Per ogni holding si ricalcola il punteggio con gli stessi dati della home
+  // (fondamentali Yahoo a 11 anni + company_data: EPS, debito, FCF) e lo si
+  // confronta con l'ultimo salvato in holdings (last_quality_score,
+  // last_quality_verdict, last_payout_eps, last_dividend_cut_year). I campi
+  // salvati si aggiornano a ogni run, con o senza avviso. Un solo avviso
+  // 'qualita' per holding al giorno, con tutte le condizioni scattate nel
+  // messaggio. Primo run dopo la migration: solo baseline, nessun avviso
+  // (tranne payout sopra soglia e taglio dividendo, che sono soglie assolute
+  // e vanno segnalati anche alla prima misurazione). Errori tollerati: il
+  // refresh non fallisce se la qualita' di un titolo non e' calcolabile.
+  let quality_checked = 0;
+  let quality_alerts = 0;
+  const qualityQueue: { user_id: string; ticker: string; type: string; message: string }[] = [];
+  try {
+    const { data: tracked } = await admin
+      .from('holdings')
+      .select('id, user_id, ticker, last_quality_score, last_quality_verdict, last_payout_eps, last_dividend_cut_year');
+    const { data: companyRows } = await admin
+      .from('company_data')
+      .select('ticker, eps, total_debt, fcf')
+      .order('verified_at', { ascending: false });
+    const companyByTicker = new Map<string, any>();
+    for (const c of companyRows || []) {
+      if (!companyByTicker.has(c.ticker)) companyByTicker.set(c.ticker, c);
+    }
+    const VERDICT_RANK: Record<string, number> = { Eccellente: 4, Buono: 3, Medio: 2, Debole: 1 };
+    for (const h of tracked || []) {
+      try {
+        const f = await fetchFundamentals(String(h.ticker));
+        if (!f) {
+          errors.push('qualita ' + h.ticker + ': fondamentali non disponibili');
+          continue;
+        }
+        const cd = companyByTicker.get(String(h.ticker));
+        const eps = cd?.eps != null ? Number(cd.eps) : null;
+        const q = computeDividendQuality({
+          dividendGrowth5y: f.dividendGrowth5y,
+          dividendStreakYears: f.dividendStreakYears,
+          ttmDividend: f.ttmDividend,
+          eps,
+          totalDebt: cd?.total_debt != null ? Number(cd.total_debt) : null,
+          fcf: cd?.fcf != null ? Number(cd.fcf) : null,
+        });
+        const payout = eps !== null && eps > 0 && f.ttmDividend > 0 ? f.ttmDividend / eps : null;
+        // Taglio dividendo: somma dividendi dell'ultimo anno solare completo
+        // contro l'anno precedente (eventi Yahoo reali). Se l'ultimo anno non
+        // ha eventi, vale 0 (dividendo sospeso); serve che l'anno precedente
+        // abbia dividendi reali, altrimenti non c'e' storia da confrontare.
+        const currentYear = new Date().getFullYear();
+        const byYear = new Map<number, number>();
+        for (const ev of f.dividendEvents) {
+          const y = Number(ev.date.slice(0, 4));
+          if (y < currentYear) byYear.set(y, (byYear.get(y) ?? 0) + ev.amount);
+        }
+        const lastYear = currentYear - 1;
+        const prevYear = currentYear - 2;
+        const cutLast = byYear.get(lastYear) ?? 0;
+        const cutPrev = byYear.get(prevYear) ?? 0;
+        const cutYear = byYear.has(prevYear) && cutPrev > 0 && cutLast < cutPrev ? lastYear : null;
+
+        const prevScore = h.last_quality_score != null ? Number(h.last_quality_score) : null;
+        const prevVerdict = typeof h.last_quality_verdict === 'string' ? h.last_quality_verdict : null;
+        const prevPayout = h.last_payout_eps != null ? Number(h.last_payout_eps) : null;
+        const reasons: string[] = [];
+        if (q.score !== null && prevScore !== null && prevScore - q.score >= 15) {
+          reasons.push(
+            `${h.ticker}: qualità del dividendo scesa da ${Math.round(prevScore)} a ${Math.round(q.score)} (−${Math.round(prevScore - q.score)} punti).`,
+          );
+        }
+        if (payout !== null && payout > 0.8 && (prevPayout === null || prevPayout <= 0.8)) {
+          reasons.push(
+            `${h.ticker}: payout su EPS al ${Math.round(payout * 100)}%, sopra la soglia dell'80% (dividendo ${f.ttmDividend.toFixed(2)} per azione, EPS ${eps !== null ? eps.toFixed(2) : 'n.d.'}).`,
+          );
+        }
+        if (
+          q.verdict !== 'n.d.' &&
+          prevVerdict !== null &&
+          VERDICT_RANK[prevVerdict] != null &&
+          VERDICT_RANK[q.verdict] != null &&
+          VERDICT_RANK[q.verdict] < VERDICT_RANK[prevVerdict]
+        ) {
+          reasons.push(
+            `${h.ticker}: giudizio qualità peggiorato da ${prevVerdict} a ${q.verdict} (punteggio ${Math.round(q.score ?? 0)}).`,
+          );
+        }
+        if (cutYear !== null && h.last_dividend_cut_year !== cutYear) {
+          const pct = Math.round((1 - cutLast / cutPrev) * 100);
+          reasons.push(
+            `${h.ticker}: dividendo tagliato — nel ${cutYear} ${cutLast.toFixed(2)} per azione contro ${cutPrev.toFixed(2)} nel ${prevYear} (−${pct}%).`,
+          );
+        }
+
+        const patch: Record<string, any> = {
+          last_quality_score: q.score,
+          last_quality_verdict: q.verdict === 'n.d.' ? null : q.verdict,
+          last_payout_eps: payout,
+          quality_checked_at: new Date().toISOString(),
+        };
+        if (cutYear !== null) patch.last_dividend_cut_year = cutYear;
+        const { error } = await admin.from('holdings').update(patch).eq('id', h.id);
+        if (error) errors.push('qualita ' + h.ticker + ': ' + error.message);
+        else quality_checked++;
+        if (reasons.length > 0) {
+          qualityQueue.push({ user_id: h.user_id, ticker: h.ticker, type: 'qualita', message: reasons.join(' ') });
+        }
+      } catch (e) {
+        errors.push('qualita ' + h.ticker + ': ' + String(e));
+      }
+    }
+  } catch (e) {
+    errors.push('qualita: ' + String(e));
+  }
+
   // Guardrail di costruzione: pesi per posizione/settore e rendimento minimo.
   // Avvisi sulla watchlist: movimento oltre il 5% o prezzo vicino al minimo
   // a 52 settimane (entro il 5% sopra il minimo).
@@ -446,15 +648,20 @@ export async function GET(req: Request) {
     }
     for (const a of guardrailQueue) queue.push(a);
     for (const a of watchlistQueue) queue.push(a);
+    for (const a of qualityQueue) queue.push(a);
     for (const a of queue) {
       const key = `${a.user_id}|${a.ticker}|${a.type}`;
       if (seen.has(key)) continue;
       const { error } = await admin.from('alerts').insert(a);
-      if (!error) { alerts_created++; seen.add(key); }
+      if (!error) {
+        alerts_created++;
+        seen.add(key);
+        if (a.type === 'qualita') quality_alerts++;
+      }
     }
   } catch (e) {
     errors.push('avvisi: ' + String(e));
   }
 
-  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, alerts_created, guardrails_checked, watchlist_checked, errors });
+  return NextResponse.json({ ok: true, holdings_checked, prices_updated, snapshots, fx, scenarios, dividends_found, dividends_inserted, alerts_created, guardrails_checked, watchlist_checked, edgar_checked, edgar_updated, edgar_skipped, quality_checked, quality_alerts, errors });
 }

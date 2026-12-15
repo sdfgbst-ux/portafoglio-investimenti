@@ -97,6 +97,29 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
 .benchmark-note strong { color: #0b2a4a; }
 
 
+/* Navigazione fissa alle sezioni (ancore), in alto sotto l'header. */
+.section-nav { position: sticky; top: 0; z-index: 20; background: #ffffff; border-bottom: 1px solid #e3e8ee; padding: 10px 0; margin: 16px 0 8px; display: flex; gap: 4px 16px; flex-wrap: wrap; }
+.section-nav a { font-size: 13px; color: #0b2a4a; text-decoration: none; font-weight: 600; white-space: nowrap; }
+.section-nav a:hover { text-decoration: underline; }
+
+
+section[id] { scroll-margin-top: 64px; }
+
+
+/* Pulsanti di ordinamento nelle intestazioni di tabella. */
+.sort-btn { background: none; border: none; padding: 0; margin: 0; font: inherit; font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #0b2a4a; font-weight: 700; cursor: pointer; text-align: right; }
+.sort-btn:hover { text-decoration: underline; }
+
+
+/* Griglia mensile del calendario dividendi: 12 mesi, 4 colonne su desktop. */
+.month-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin: 12px 0 16px; }
+.month-cell { border: 1px solid #e3e8ee; border-radius: 6px; padding: 10px 12px; min-height: 64px; }
+.month-label { font-size: 12px; font-weight: 700; color: #0b2a4a; text-transform: uppercase; letter-spacing: 0.05em; margin-bottom: 6px; }
+.month-list { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.month-list li { margin: 2px 0; }
+.month-empty { color: #c6ced6; }
+
+
 /* Telefono: layout compatto, tabelle con scorrimento orizzontale, KPI su 2 colonne. */
 @media (max-width: 640px) {
   main.container {
@@ -126,6 +149,20 @@ table.mbb tbody tr:hover td { background: #f6f9fb; }
     white-space: nowrap;
     -webkit-overflow-scrolling: touch;
   }
+
+  /* Tabelle chiave come schede verticali: ogni riga è un blocco con etichette. */
+  table.mbb.cards-mobile { display: block; overflow: visible; white-space: normal; }
+  table.mbb.cards-mobile thead { display: none; }
+  table.mbb.cards-mobile tbody { display: block; }
+  table.mbb.cards-mobile tr { display: block; border: 1px solid #e3e8ee; border-radius: 6px; padding: 4px 12px; margin: 0 0 12px; }
+  table.mbb.cards-mobile td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; border-bottom: 1px solid #e3e8ee; padding: 8px 0; text-align: right; }
+  table.mbb.cards-mobile td:last-child { border-bottom: none; }
+  table.mbb.cards-mobile td::before { content: attr(data-label); font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: #6b7684; font-weight: 600; text-align: left; flex-shrink: 0; }
+  table.mbb.cards-mobile td.num { text-align: right; }
+
+  .section-nav { overflow-x: auto; flex-wrap: nowrap; padding: 10px 4px; }
+
+  .month-grid { grid-template-columns: 1fr 1fr; }
 
   table.mbb th,
   table.mbb td {

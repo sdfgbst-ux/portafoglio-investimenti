@@ -49,3 +49,47 @@ export function pirEligible(ticker: string): { eligible: boolean; reason: string
   }
   return { eligible: false, reason: `Borsa ${suffix}: verifica con il commercialista` };
 }
+
+// Paese di quotazione stimato dal suffisso di borsa del ticker.
+// Serve a IVAFE e quadro RW: un titolo è "estero" ai fini del dossier
+// quando è quotato fuori dall'Italia (suffisso diverso da .MI).
+// Senza suffisso il titolo è quotato in USA (NYSE/Nasdaq).
+// La mappa copre le borse più comuni; per un suffisso sconosciuto il
+// paese è 'n.d.' e va verificato, ma il titolo resta estero.
+const COUNTRY_BY_SUFFIX: Record<string, string> = {
+  MI: 'Italia',
+  DE: 'Germania',
+  PA: 'Francia',
+  AS: 'Paesi Bassi',
+  L: 'Regno Unito',
+  SW: 'Svizzera',
+  S: 'Svizzera',
+  BR: 'Belgio',
+  MC: 'Spagna',
+  LS: 'Portogallo',
+  VI: 'Austria',
+  HE: 'Finlandia',
+  ST: 'Svezia',
+  CO: 'Danimarca',
+  AT: 'Grecia',
+  DU: 'Germania',
+  IR: 'Irlanda',
+  WA: 'Polonia',
+  PR: 'Repubblica Ceca',
+  BE: 'Germania',
+  HM: 'Germania',
+  MU: 'Germania',
+  SG: 'Germania',
+};
+
+export function listingCountry(ticker: string): { country: string; suffix: string | null; isForeign: boolean } {
+  const t = ticker.toUpperCase().trim();
+  const suffix = t.includes('.') ? (t.split('.').pop() ?? '') : '';
+  if (!suffix) {
+    return { country: 'USA', suffix: null, isForeign: true };
+  }
+  if (suffix === 'MI') {
+    return { country: 'Italia', suffix, isForeign: false };
+  }
+  return { country: COUNTRY_BY_SUFFIX[suffix] ?? 'n.d.', suffix, isForeign: true };
+}
